@@ -271,6 +271,20 @@ export async function POST(request) {
       }
 
       switch (provider) {
+        case "ccode": {
+          const cfg = PROVIDERS.ccode;
+          const res = await fetch(cfg.validateUrl, {
+            headers: { ...cfg.headers, Authorization: `Bearer ${apiKey}` },
+            signal: AbortSignal.timeout(8000),
+          });
+          isValid = res.ok;
+          if (!isValid) {
+            error = res.status === 401 || res.status === 403
+              ? "Invalid API key"
+              : `Unable to verify API key (CCode returned ${res.status})`;
+          }
+          break;
+        }
         case "fal-ai": {
           // Match saved-connection tests: check auth without queueing a paid image.
           const res = await fetch("https://api.fal.ai/v1/models?limit=1", {

@@ -593,6 +593,19 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
 
   try {
     switch (connection.provider) {
+      case "ccode": {
+        const cfg = PROVIDERS.ccode;
+        const res = await fetchWithConnectionProxy(cfg.validateUrl, {
+          headers: { ...cfg.headers, Authorization: `Bearer ${connection.apiKey}` },
+          signal: AbortSignal.timeout(8000),
+        }, effectiveProxy);
+        return {
+          valid: res.ok,
+          error: res.ok ? null : res.status === 401 || res.status === 403
+            ? "Invalid API key"
+            : `Unable to verify API key (CCode returned ${res.status})`,
+        };
+      }
       case "commandcode": {
         const res = await fetchWithConnectionProxy(
           "https://api.commandcode.ai/alpha/whoami?limits=1",

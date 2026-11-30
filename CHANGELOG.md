@@ -1,3 +1,8 @@
+# Unreleased
+
+## Features
+- **CCode**: add API-key connections, OpenAI-compatible chat and streaming, authenticated live model discovery, connection validation and the provider icon.
+
 # v0.5.123 (2026-11-22)
 
 ## Features
