@@ -2,6 +2,7 @@
 
 ## Features
 - **CCode**: add API-key connections, OpenAI-compatible chat and streaming, authenticated live model discovery, connection validation and the provider icon.
+- **CCode**: show live 5-hour, weekly and monthly USD usage and reset times in Quota Tracker through the official limits API; display dollar amounts with up to three decimal places.
 
 # v0.5.123 (2026-11-22)
 

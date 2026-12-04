@@ -28,6 +28,7 @@ import { getCommandCodeUsage } from "./usage/commandcode.js";
 import { getSyntheticUsage } from "./usage/synthetic.js";
 import { getDeepRelayUsage } from "./usage/deeprelay.js";
 import { getOpenDesignUsage } from "./usage/opendesign.js";
+import { getCCodeUsage } from "./usage/ccode.js";
 import {
   getIflowUsage,
   getOllamaUsage,
@@ -73,6 +74,7 @@ const USAGE_HANDLERS = {
   "xiaomi-mimo": (c) => getXiaomiMimoUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   commandcode: (c) => getCommandCodeUsage(c.apiKey, c.proxyOptions),
   synthetic: (c) => getSyntheticUsage(c.apiKey, c.proxyOptions),
+  ccode: (c) => getCCodeUsage(c.apiKey, c.proxyOptions),
   deeprelay: (c) => getDeepRelayUsage(c.apiKey, c.proxyOptions),
   // OpenDesign Go reads quota with the control-plane key from
   // `providerSpecificData`, never the runtime apiKey (sk-amr cannot see quota).

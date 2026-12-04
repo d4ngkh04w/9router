@@ -294,6 +294,12 @@ export function calculatePercentage(used, total) {
   return Math.round(((total - used) / total) * 100);
 }
 
+export function formatQuotaAmount(amount, unit) {
+  return unit === "USD"
+    ? amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 })
+    : amount.toLocaleString();
+}
+
 /**
  * Get remaining percentage from a normalized quota row
  * @param {Object} quota - Normalized quota object
@@ -867,6 +873,7 @@ export function parseQuotaData(provider, data) {
       case "opendesign-go":
       case "deeprelay":
       case "synthetic":
+      case "ccode":
         // Gateway quota rows: windows carry remainingPercentage; wallet/spend
         // rows also carry a currency unit and an explicit unlimited flag.
         if (data.quotas) {
