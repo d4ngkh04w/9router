@@ -103,11 +103,11 @@ vi.mock("../../open-sse/translator/concerns/prefetch.js", () => ({
 
 vi.mock("../../open-sse/handlers/chatCore/requestDetail.js", () => ({
   buildRequestDetail: vi.fn((detail) => detail),
-  extractRequestConfig: vi.fn((body, stream) => ({ body, stream })),
+  extractRequestConfig: vi.fn((body, request) => ({ ...request, body: request?.body ?? body })),
 }));
 
 vi.mock("../../open-sse/utils/error.js", () => ({
-  createErrorResult: vi.fn((status, message) => ({ success: false, status, error: message })),
+  createErrorResult: vi.fn((status, message) => ({ success: false, status, error: message, response: new Response(JSON.stringify({ error: { message } }), { status }) })),
   formatProviderError: vi.fn((error) => error.message),
   parseUpstreamError: vi.fn(),
 }));

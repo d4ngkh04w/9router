@@ -103,7 +103,7 @@ describe("BedrockExecutor.execute request-log headers", () => {
     proxyAwareFetch.mockReset();
   });
 
-  it("sends real credentials to AWS but returns redacted ones for the request logger", async () => {
+  it("returns the same unmasked signed headers sent to AWS for request details", async () => {
     proxyAwareFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     const executor = new BedrockExecutor("bedrock");
 
@@ -123,10 +123,9 @@ describe("BedrockExecutor.execute request-log headers", () => {
     expect(signature).toBeTruthy();
 
     const logged = result.headers;
-    expect(logged["x-amz-security-token"]).toBe("<redacted>");
-    expect(logged.Authorization).toContain("Signature=<redacted>");
-    expect(logged.Authorization).not.toContain(signature);
-    // The non-secret parts stay, so a SignatureDoesNotMatch can still be debugged from the log.
+    expect(logged).toEqual(sent);
+    expect(logged["x-amz-security-token"]).toBe("FwoGZXsession-token");
+    expect(logged.Authorization).toContain(`Signature=${signature}`);
     expect(logged.Authorization).toContain("Credential=ASIAEXAMPLE/");
     expect(logged.Authorization).toContain("SignedHeaders=");
   });

@@ -1,24 +1,57 @@
-import { saveRequestUsage, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
+import { saveRequestUsage } from "@/lib/usageDb.js";
 import { COLORS } from "../../utils/stream.js";
 import { canonicalizeUsage } from "../../utils/usageTracking.js";
 
-const OPTIONAL_PARAMS = [
-  "temperature", "top_p", "top_k",
-  "max_tokens", "max_completion_tokens",
-  "thinking", "reasoning", "enable_thinking",
-  "presence_penalty", "frequency_penalty",
-  "seed", "stop", "tools", "tool_choice",
-  "response_format", "prediction", "store", "metadata",
-  "n", "logprobs", "top_logprobs", "logit_bias",
-  "user", "parallel_tool_calls"
-];
+export function extractRequestConfig(body, clientRawRequest) {
+  return structuredClone({ ...clientRawRequest, body: clientRawRequest?.body ?? body });
+}
 
-export function extractRequestConfig(body, stream) {
-  const config = { messages: body.messages || [], model: body.model, stream };
-  for (const param of OPTIONAL_PARAMS) {
-    if (body[param] !== undefined) config[param] = body[param];
+export function captureResponseBody(response, onComplete) {
+  const detail = {
+    status: response.status,
+    statusText: response.statusText,
+    headers: Object.fromEntries(response.headers.entries()),
+    body: ""
+  };
+  if (!response.body) {
+    onComplete?.(detail);
+    return { response, detail };
   }
-  return config;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let completed = false;
+  const finish = () => {
+    if (completed) return;
+    completed = true;
+    detail.body += decoder.decode();
+    reader.releaseLock();
+    onComplete?.(detail);
+  };
+  const capturedBody = new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          finish();
+          controller.close();
+          return;
+        }
+        detail.body += decoder.decode(value, { stream: true });
+        controller.enqueue(value);
+      } catch (error) {
+        finish();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      try {
+        await reader.cancel(reason);
+      } finally {
+        finish();
+      }
+    }
+  });
+  return { response: new Response(capturedBody, response), detail };
 }
 
 export function extractUsageFromResponse(responseBody) {

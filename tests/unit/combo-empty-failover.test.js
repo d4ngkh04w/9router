@@ -13,6 +13,7 @@ import { NO_RETRY_EMPTY_FINISH } from "../../open-sse/translator/schema/finishRe
 // The combo cases below build real streaming responses; keep request-detail writes off disk.
 vi.mock("@/lib/usageDb.js", () => ({
   saveRequestDetail: vi.fn(async () => {}),
+  isRequestDetailEnabled: vi.fn(async () => true),
   saveRequestUsage: vi.fn(async () => {}),
   appendRequestLog: vi.fn(async () => {}),
   trackPendingRequest: vi.fn(),
@@ -287,7 +288,7 @@ describe("combo fall-through per client format (real combo.js + streaming pipeli
   const LOG = { line: vi.fn(), errorLine: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
   const memberResponse = async (frames, sourceFormat, targetFormat, model) => {
     const body = { model, stream: true, messages: [{ role: "user", content: "hi" }] };
-    const { onStreamComplete, streamDetailId } = buildOnStreamComplete({
+    const { onStreamComplete, streamDetailId, saveStreamDetail } = buildOnStreamComplete({
       provider: "openai", model, connectionId: "conn", apiKey: "sk-x", requestStartTime: Date.now(), body, stream: true,
       clientRawRequest: { endpoint: "/v1/chat/completions" }, reqTag: "t", log: LOG,
     });
@@ -295,7 +296,7 @@ describe("combo fall-through per client format (real combo.js + streaming pipeli
       providerResponse: new Response(sseStream(frames), { status: 200, headers: { "Content-Type": "text/event-stream" } }),
       provider: "openai", model, sourceFormat, targetFormat, body, stream: true, requestStartTime: Date.now(),
       connectionId: "conn", apiKey: "sk-x", streamController: createStreamController({ log: LOG, provider: "openai", model }),
-      onStreamComplete, streamDetailId, reqTag: "t", log: LOG,
+      onStreamComplete, streamDetailId, saveStreamDetail, reqTag: "t", log: LOG,
     });
     return res.response;
   };

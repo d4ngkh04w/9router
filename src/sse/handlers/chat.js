@@ -48,7 +48,9 @@ export async function handleChat(request, clientRawRequest = null) {
     const url = new URL(request.url);
     clientRawRequest = {
       endpoint: url.pathname,
-      body,
+      url: request.url,
+      method: request.method,
+      body: structuredClone(body),
       headers: Object.fromEntries(request.headers.entries())
     };
   }

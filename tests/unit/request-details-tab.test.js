@@ -84,19 +84,30 @@ describe("request details — tab crash-risk cases", () => {
     expect(res.pagination.pageSize).toBe(9999);
   });
 
-  it("oversized field → stored truncated + reparseable (no circular)", async () => {
+  it("oversized payloads and sensitive headers survive storage and API reads intact", async () => {
     const huge = "x".repeat(20 * 1024);
-    await saveDetail({
+    expect(await db.isRequestDetailEnabled()).toBe(true);
+    const detail = {
       id: "trunc-1", provider: "openai", model: "gpt-4",
       status: "ok", tokens: {},
-      request: { blob: huge }, response: { content: "ok" },
-    });
+      request: {
+        headers: { Authorization: "Bearer test-key", Cookie: "session=test", "x-api-key": "test-api-key", "x-9r-peer-token": "test-peer-token" },
+        body: { input: huge, system: "full system prompt", custom: { api_key: "test-body-key" } }
+      },
+      providerRequest: { headers: { authorization: "Bearer test-provider" }, body: { blob: huge } },
+      providerResponse: { body: huge, headers: { "set-cookie": "test-upstream-cookie" } },
+      response: { content: huge, tool_calls: [{ arguments: huge }] }
+    };
+    const original = structuredClone(detail);
+    await saveDetail(detail);
 
     const got = await db.getRequestDetailById("trunc-1");
-    expect(got).toBeDefined();
-    // Truncated field is a plain object safe for JSON.stringify in the drawer
+    expect(got).toMatchObject(original);
+    expect(detail).toMatchObject(original);
     expect(() => JSON.stringify(got)).not.toThrow();
-    expect(got.request._truncated).toBe(true);
+    const { GET } = await import("@/app/api/usage/request-details/route.js");
+    const res = await GET(new Request("http://localhost/api/usage/request-details?provider=openai"));
+    expect((await res.json()).details.find((d) => d.id === detail.id)).toMatchObject(original);
   });
 
   it("missing tokens/timestamp on row → getInputTokens-style access safe", async () => {

@@ -50,6 +50,7 @@ vi.mock("@/lib/usageDb.js", () => ({
   trackPendingRequest: vi.fn(),
   appendRequestLog: vi.fn(async () => {}),
   saveRequestDetail: vi.fn(async () => {}),
+  isRequestDetailEnabled: vi.fn(async () => false),
   saveRequestUsage: vi.fn(async () => {}),
 }));
 

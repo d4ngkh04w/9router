@@ -235,6 +235,12 @@ describe("dashboard guard local-only access", () => {
     expect(response.body.error).toBe("Local only: CLI token required");
   });
 
+  it("keeps full request details behind dashboard authentication", async () => {
+    const response = await proxy(request("/api/usage/request-details", { host: "localhost:20128" }));
+    expect(response.status).toBe(401);
+    expect(response).not.toBe(mocks.nextResponse);
+  });
+
   it("rejects local-only route on loopback when requireLogin=true and no JWT", async () => {
     const response = await proxy(localRequest("/api/mcp/filesystem/sse", {
       host: "localhost:20128",

@@ -18,6 +18,7 @@ vi.mock("@/shared/utils/machineId", () => ({ getConsistentMachineId: vi.fn(async
 vi.mock("@/lib/usageDb.js", () => ({
   appendRequestLog: vi.fn(async () => {}),
   saveRequestDetail: vi.fn(async () => {}),
+  isRequestDetailEnabled: vi.fn(async () => true),
   saveRequestUsage: vi.fn(async () => {}),
 }));
 

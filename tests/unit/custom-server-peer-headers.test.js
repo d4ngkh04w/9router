@@ -3,7 +3,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createRequire } from "node:module";
 import http from "node:http";
-import { __test__ as requestDetails } from "@/lib/db/repos/requestDetailsRepo.js";
 
 const require = createRequire(import.meta.url);
 
@@ -68,19 +67,4 @@ describe("custom-server peer header sanitizing", () => {
     expect(headers["x-forwarded-for"]).toBeUndefined();
   });
 
-  // chat.js snapshots every client header into the request detail. Anything that grants
-  // access must not survive into a record the dashboard renders and cloud sync uploads.
-  it("keeps the peer token out of persisted request details", () => {
-    const sanitized = requestDetails.sanitizeHeaders({
-      "x-9r-peer-token": "secret",
-      "x-9r-cli-token": "secret",
-      "authorization": "Bearer sk-x",
-      "x-9r-real-ip": "127.0.0.1",
-    });
-
-    expect(sanitized["x-9r-peer-token"]).toBeUndefined();
-    expect(sanitized["x-9r-cli-token"]).toBeUndefined();
-    expect(sanitized["authorization"]).toBeUndefined();
-    expect(sanitized["x-9r-real-ip"]).toBe("127.0.0.1");
-  });
 });

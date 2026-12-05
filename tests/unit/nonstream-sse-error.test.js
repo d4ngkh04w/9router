@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/usageDb.js", () => ({
   appendRequestLog: vi.fn(async () => {}),
   saveRequestDetail: vi.fn(async () => {}),
+  isRequestDetailEnabled: vi.fn(async () => true),
   saveRequestUsage: vi.fn(async () => {}),
 }));
 

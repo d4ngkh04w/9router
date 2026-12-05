@@ -519,6 +519,7 @@ Runtime visibility sources:
 - textual request status log in `log.txt`
 - optional deep request/translation logs under `logs/` when `ENABLE_REQUEST_LOGS=true`
 - dashboard usage endpoints (`/api/usage/*`) for UI consumption
+- Request Details retains and returns complete request/response payloads and headers, including credentials, without redaction or per-field truncation. Streaming details include the provider and client SSE bodies. Dashboard authentication and the configured record-count retention remain unchanged; protect the local database and do not expose it to untrusted users. Previously truncated records cannot be reconstructed.
 
 ## Security-Sensitive Boundaries
 

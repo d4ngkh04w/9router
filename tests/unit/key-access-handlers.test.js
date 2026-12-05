@@ -104,6 +104,20 @@ const chat = (model, k) => handleChat(post("/v1/chat/completions", { model, stre
 describe("chat (/v1/chat/completions, /v1/messages, /v1/responses all use handleChat)", () => {
   beforeEach(() => mocks.getProviderCredentials.mockResolvedValue({ connectionId: "conn", connectionName: "mock" }));
 
+  it("snapshots the original URL, headers and body before routing mutates input", async () => {
+    const body = { model: "openai/model-b[1m]", stream: false, messages: [{ role: "user", content: "original" }], custom_secret: "test-body-secret" };
+    mocks.handleChatCore.mockImplementationOnce(async ({ body }) => {
+      body.messages[0].content = "changed";
+      return { success: true, response: new Response("{}") };
+    });
+    await handleChat(post("/v1/chat/completions?key=test-query-key", body, "sk-open", { Cookie: "test-session-cookie" }));
+    const { clientRawRequest } = mocks.handleChatCore.mock.calls[0][0];
+    expect(clientRawRequest).toMatchObject({
+      endpoint: "/v1/chat/completions", url: "http://localhost/v1/chat/completions?key=test-query-key", method: "POST",
+      headers: { authorization: "Bearer sk-open", cookie: "test-session-cookie" }, body
+    });
+  });
+
   it("unrestricted key reaches the provider for the combo and models", async () => {
     for (const m of ["Main", "openai/model-b"]) {
       expect((await chat(m, "sk-open")).status).toBe(200);
