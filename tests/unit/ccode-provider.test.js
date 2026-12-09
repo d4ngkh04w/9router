@@ -20,7 +20,7 @@ import { DefaultExecutor } from "../../open-sse/executors/default.js";
 import { parseModel } from "../../open-sse/services/model.js";
 import { APIKEY_PROVIDERS, AI_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, getProviderAlias } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
-import { buildModelGroups, collectModelValues, LIVE_CATALOG_PROVIDERS, PROVIDER_ORDER, liveModelCaps } from "@/shared/utils/selectableModels";
+import { buildModelGroups, buildStandardProviderModels, collectModelValues, LIVE_CATALOG_PROVIDERS, PROVIDER_ORDER, TYPED_KINDS, liveModelCaps } from "@/shared/utils/selectableModels";
 import { getProviderConnectionById } from "@/models";
 import { getProviderConnectionById as getSavedConnection, updateProviderConnection } from "@/lib/localDb";
 import { POST } from "@/app/api/providers/validate/route.js";
@@ -113,6 +113,7 @@ describe("CCode provider", () => {
     const source = readFileSync(new URL("../../src/shared/components/ModelSelectModal.js", import.meta.url), "utf8");
     expect(source).toContain("const ccodeConnectionIds = liveConnectionIdsByProvider.ccode;");
     expect(source).toContain('useLiveProviderModels(isOpen, ccodeConnectionIds, "CCode")');
+    expect(source).toMatch(/import \{[^}]*\bliveModelCaps\b[^}]*\} from "@\/shared\/utils\/selectableModels"/);
     expect(source).toMatch(/commandcodeModels, ccodeModels\]\);/);
     const body = source.split("const groupedModels = useMemo(() => {")[1].split("return groups;")[0];
     fetch.mockResolvedValueOnce(Response.json({ data: [
@@ -123,6 +124,7 @@ describe("CCode provider", () => {
     const scope = {
       APIKEY_PROVIDERS, AI_PROVIDERS, PROVIDER_ORDER, getModelsByProviderId, getModelKind,
       isOpenAICompatibleProvider, isAnthropicCompatibleProvider, getProviderAlias, liveModelCaps,
+      TYPED_KINDS, buildStandardProviderModels,
       filteredActiveProviders: [connection], effectiveConnections: [connection],
       allProviders: APIKEY_PROVIDERS, deactivatedProviderIds: new Set(), NO_AUTH_PROVIDER_IDS: [],
       providerNodes: [], customModels: [], modelAliases: {}, disabledModels: {}, kindFilter: null,

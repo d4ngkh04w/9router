@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   initConsoleLogCapture: vi.fn(),
   installCatalogSource: vi.fn(),
+  installCustomCapsSource: vi.fn(),
   startModelCatalogSync: vi.fn(),
   ensureOutboundProxyInitialized: vi.fn(),
   initializeApp: vi.fn(),
@@ -13,6 +14,9 @@ vi.mock("@/lib/consoleLogBuffer", () => ({
 }));
 vi.mock("open-sse/providers/catalogOverride.js", () => ({
   installCatalogSource: mocks.installCatalogSource,
+}));
+vi.mock("open-sse/providers/customCapsOverride.js", () => ({
+  installCustomCapsSource: mocks.installCustomCapsSource,
 }));
 vi.mock("@/lib/modelCatalog/sync.js", () => ({
   startModelCatalogSync: mocks.startModelCatalogSync,
@@ -30,6 +34,7 @@ beforeEach(() => {
   vi.stubEnv("NEXT_RUNTIME", "nodejs");
   vi.stubEnv("NEXT_PHASE", "phase-production-server");
   mocks.installCatalogSource.mockResolvedValue(undefined);
+  mocks.installCustomCapsSource.mockResolvedValue(undefined);
   mocks.ensureOutboundProxyInitialized.mockResolvedValue(true);
   mocks.initializeApp.mockResolvedValue(undefined);
   delete global.__appBootstrapped;
@@ -50,6 +55,8 @@ describe("server startup", () => {
     await register();
 
     expect(started).toEqual(["proxy", "bootstrap"]);
+    expect(mocks.installCatalogSource).toHaveBeenCalledTimes(1);
+    expect(mocks.installCustomCapsSource).toHaveBeenCalledTimes(1);
     expect(mocks.initializeApp).toHaveBeenCalledTimes(1);
     expect(global.__appBootstrapped).toBe(true);
   });
@@ -84,6 +91,7 @@ describe("server startup", () => {
     await register();
 
     expect(mocks.initConsoleLogCapture).not.toHaveBeenCalled();
+    expect(mocks.installCustomCapsSource).not.toHaveBeenCalled();
     expect(mocks.ensureOutboundProxyInitialized).not.toHaveBeenCalled();
     expect(mocks.initializeApp).not.toHaveBeenCalled();
   });
