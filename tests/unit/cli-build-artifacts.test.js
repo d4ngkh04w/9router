@@ -39,6 +39,7 @@ function writeFixture(root, relativePath, contents = relativePath) {
 
 function createCompleteServer(buildDistDir) {
   const serverDir = path.join(buildDistDir, "server");
+  writeFixture(serverDir, "instrumentation.js", "startup hook");
   writeFixture(serverDir, "app/api/v1/chat/completions/route.js", "chat route");
   writeFixture(serverDir, "app/api/v1/messages/route.js", "messages route");
   writeFixture(serverDir, "chunks/openai-provider.js", "openai chunk");
@@ -83,6 +84,10 @@ describe("CLI build server artifacts", () => {
       assertRequiredApiArtifacts(cliAppDir);
 
       const packagedServer = path.join(cliAppDir, ".next-cli-build", "server");
+      assert.equal(
+        fs.readFileSync(path.join(packagedServer, "instrumentation.js"), "utf8"),
+        "startup hook",
+      );
       assert.equal(
         fs.readFileSync(path.join(packagedServer, "app/api/v1/messages/route.js"), "utf8"),
         "messages route",
@@ -137,6 +142,23 @@ describe("CLI build server artifacts", () => {
       (error) => error.message.includes(path.join(
         cliAppDir,
         ".next-cli-build/server/app/api/v1/messages/route.js",
+      )),
+    );
+  });
+
+  it("rejects a CLI bundle without the server startup hook", () => {
+    const root = createTempDir();
+    const buildDistDir = path.join(root, ".next-cli-build");
+    const cliAppDir = path.join(root, "cli-app");
+    const serverDir = createCompleteServer(buildDistDir);
+    fs.unlinkSync(path.join(serverDir, "instrumentation.js"));
+    mergeServerArtifacts(buildDistDir, cliAppDir);
+
+    assert.throws(
+      () => assertRequiredApiArtifacts(cliAppDir),
+      (error) => error.message.includes(path.join(
+        cliAppDir,
+        ".next-cli-build/server/instrumentation.js",
       )),
     );
   });

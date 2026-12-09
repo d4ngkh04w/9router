@@ -132,6 +132,7 @@ function mergeServerArtifacts(buildDistDir, cliAppDir) {
 
 function assertRequiredApiArtifacts(cliAppDir) {
   const requiredArtifacts = [
+    "instrumentation.js",
     "app/api/v1/chat/completions/route.js",
     "app/api/v1/messages/route.js",
   ];
@@ -142,7 +143,7 @@ function assertRequiredApiArtifacts(cliAppDir) {
 
   if (missingArtifacts.length > 0) {
     throw new Error(
-      `Required CLI API route artifact${missingArtifacts.length === 1 ? " is" : "s are"} missing:\n` +
+      `Required CLI server artifact${missingArtifacts.length === 1 ? " is" : "s are"} missing:\n` +
       missingArtifacts.join("\n"),
     );
   }
