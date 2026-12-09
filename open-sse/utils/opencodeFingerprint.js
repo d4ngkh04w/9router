@@ -352,6 +352,20 @@ function appendSystemText(system, text) {
   return [...blocks, { type: "text", text }];
 }
 
+function isToolFreeTitle(body, flat, claude) {
+  if (Array.isArray(body.tools) && body.tools.length) return false;
+  const prompts = flat ? [body.instructions]
+    : claude || body.system !== undefined ? [body.system]
+    : (Array.isArray(body.messages) ? body.messages : [])
+      .filter((message) => message?.role === "system" || message?.role === "developer")
+      .map((message) => message.content);
+  return prompts.some((prompt) => {
+    const text = typeof prompt === "string" ? prompt
+      : Array.isArray(prompt) ? prompt.map((block) => block?.text || "").join("\n") : "";
+    return /^\s*(?:You name conversations so the user can find them later in a list of past sessions\.|You are a title generator\. You output ONLY a thread title\. Nothing else\.)/.test(text);
+  });
+}
+
 /**
  * Append the CLI's environment marker without replacing the caller's content,
  * covering all three request shapes: Responses (`instructions`), chat
@@ -410,6 +424,7 @@ export function applyEnvFingerprint(body, flat, { claude = false } = {}) {
  */
 export function applyFingerprintTools(body, flat, { claude = false } = {}) {
   if (!body || typeof body !== "object") return new Map();
+  if (isToolFreeTitle(body, flat, claude)) return new Map();
 
   const { tools, map } = concealFingerprintToolNames(body.tools);
   body.tools = Array.isArray(tools) ? tools : [];

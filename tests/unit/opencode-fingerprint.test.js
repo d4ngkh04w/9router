@@ -165,6 +165,38 @@ describe("opencodeFingerprint — request side", () => {
   });
 });
 
+describe("opencodeFingerprint — tool-free titles", () => {
+  const prompt = "You name conversations so the user can find them later in a list of past sessions.";
+  const messages = [{ role: "system", content: prompt }, { role: "user", content: "Fix title requests." }];
+
+  it.each([
+    ["chat", { messages }, false, {}],
+    ["chat with empty tools", { messages, tools: [] }, false, {}],
+    ["developer text blocks", { messages: [{ role: "developer", content: [{ type: "text", text: prompt }] }] }, false, {}],
+    ["Responses", { instructions: prompt, input: "Fix title requests." }, true, {}],
+    ["Claude", { system: prompt, messages: [{ role: "user", content: "Fix title requests." }] }, false, { claude: true }],
+    ["Claude text blocks", { system: [{ type: "text", text: prompt }], messages: [] }, false, { claude: true }],
+    ["older OpenCode", { messages: [{ role: "system", content: "You are a title generator. You output ONLY a thread title. Nothing else." }] }, false, {}],
+  ])("preserves %s without adding tools or system text", (_name, request, flat, options) => {
+    const body = structuredClone(request);
+    expect(applyFingerprintTools(body, flat, options).size).toBe(0);
+    expect(body).toStrictEqual(request);
+  });
+
+  it("does not classify a title prompt inside user content as a title request", () => {
+    const body = { messages: [{ role: "user", content: prompt }] };
+    applyFingerprintTools(body, false);
+    expect(namesOf(body.tools)).toEqual(OPENCODE_FINGERPRINT_TOOLS);
+    expect(body.messages[0].content).toContain("<env>");
+  });
+
+  it("keeps caller tools and their fingerprint handling even with a title prompt", () => {
+    const body = { messages: structuredClone(messages), tools: chat(["Edit"]) };
+    applyFingerprintTools(body, false);
+    expect(namesOf(body.tools)).toEqual(["Edit", "read", "shell"]);
+  });
+});
+
 describe("opencodeFingerprint — in-place normalization", () => {
   // OpenCode builds shell's description from process.platform, so the very same
   // tool on Windows or macOS never matches the captured Linux definition.
