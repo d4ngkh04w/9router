@@ -5,6 +5,7 @@ import { resolveCliApiKey } from "../resolveApiKey.js";
 import { ALIAS_TO_ID } from "@/shared/constants/providers";
 import { PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { getCodexCatalog } from "@/sse/services/codexModels.js";
 import { exec } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
@@ -24,11 +25,11 @@ const ALIAS_TO_PROVIDER_ID = {
 // opencode "variants" built from the levels 9Router itself offers for a model
 // ("alias/model" → same set as the dashboard picker). Returns null when the
 // model has no reasoning levels, so nothing is written for it.
-const buildEffortVariants = (fullModelId) => {
+const buildEffortVariants = (fullModelId, live) => {
   const slash = fullModelId.indexOf("/");
   if (slash <= 0) return null;
   const alias = fullModelId.slice(0, slash);
-  const levels = getThinkingLevels(ALIAS_TO_PROVIDER_ID[alias] || alias, fullModelId.slice(slash + 1));
+  const levels = live?.thinking_levels ?? getThinkingLevels(ALIAS_TO_PROVIDER_ID[alias] || alias, fullModelId.slice(slash + 1));
   if (!Array.isArray(levels) || levels.length === 0) return null;
   return Object.fromEntries(levels.map((level) => [level, { reasoningEffort: level }]));
 };
@@ -153,11 +154,17 @@ export async function POST(request) {
     existingProvider.models = existingProvider.models || {};
 
     // Add or update entries for all requested models
+    const codex = modelsArray.some(m => /^(cx|codex)\//.test(m)) ? await getCodexCatalog() : null;
     for (const m of modelsArray) {
       if (!m || typeof m !== "string") continue;
       const entry = { name: m, modalities: { input: ["text", "image"], output: ["text"] } };
+      const live = /^(cx|codex)\//.test(m) && codex?.models.get(m.slice(m.indexOf("/") + 1));
+      if (live?.contextLength) {
+        entry.limit = { context: live.contextLength, output: live.maxTokens };
+        entry.modalities.input = ["text", ...(live.isVL ? ["image"] : []), ...(live.capabilities.audioInput ? ["audio"] : [])];
+      }
       // Keep variants the user already tuned; only generate them when absent.
-      const variants = existingProvider.models[m]?.variants || buildEffortVariants(m);
+      const variants = existingProvider.models[m]?.variants || buildEffortVariants(m, live);
       if (variants) entry.variants = variants;
       existingProvider.models[m] = entry;
     }

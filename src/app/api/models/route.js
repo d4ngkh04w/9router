@@ -5,6 +5,7 @@ import { AI_MODELS } from "@/shared/constants/config";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { getCodexCatalog } from "@/sse/services/codexModels.js";
 
 // GET /api/models - Get models with aliases
 export async function GET() {
@@ -12,18 +13,24 @@ export async function GET() {
     const modelAliases = await getModelAliases();
     const disabled = await getDisabledModels();
 
-    const models = AI_MODELS
+    const codex = await getCodexCatalog();
+    const catalog = codex ? [
+      ...AI_MODELS.filter(m => m.provider !== "cx"),
+      ...Array.from(codex.models.values(), m => ({ provider: "cx", model: m.id, name: m.name })),
+    ] : AI_MODELS;
+    const models = catalog
       .filter((m) => {
         const alias = getProviderAlias(m.provider) || m.provider;
         const list = disabled[alias] || disabled[m.provider] || [];
-        return !list.includes(m.model);
+        return !list.includes(m.model) && !(m.provider === "cx" && disabled.codex?.includes(m.model));
       })
       .map((m) => {
         const fullModel = `${m.provider}/${m.model}`;
         const providerAlias = getProviderAlias(m.provider) || m.provider;
         const routedModel = `${providerAlias}/${m.model}`;
-        const c = getCapabilitiesForModel(m.provider, m.model);
-        const thinkingLevels = getThinkingLevels(m.provider, m.model);
+        const live = m.provider === "cx" ? codex?.models.get(m.model) : null;
+        const c = live?.capabilities && !live.kind ? live.capabilities : getCapabilitiesForModel(m.provider, m.model);
+        const thinkingLevels = live?.thinking_levels ?? getThinkingLevels(m.provider, m.model);
         return {
           ...m,
           fullModel,
@@ -34,6 +41,7 @@ export async function GET() {
           ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0 ? { thinking_levels: thinkingLevels } : {}),
           caps: {
             vision: c.vision,
+            ...(live && { audioInput: c.audioInput }),
             search: c.search,
             reasoning: c.reasoning,
             contextWindow: c.contextWindow,
@@ -55,6 +63,7 @@ export async function GET() {
     const seenRouted = new Set(models.map((m) => m.routedModel));
     const customModels = (await getCustomModels()).filter((m) => {
       if (!m?.id || (m.kind || m.type || "llm") !== "llm") return false;
+      if (["cx", "codex"].includes(m.providerAlias) && (disabled.cx?.includes(m.id) || disabled.codex?.includes(m.id))) return false;
       if (seenRouted.has(`${m.providerAlias}/${m.id}`)) return false;
       return !seenFull.has(`${m.providerAlias}/${m.id}`);
     });

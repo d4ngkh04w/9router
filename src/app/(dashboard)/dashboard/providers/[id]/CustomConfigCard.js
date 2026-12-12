@@ -9,7 +9,7 @@ import { useNotificationStore } from "@/store/notificationStore";
 const BLOCKED_HEADERS = ["host", "content-length", "content-type", "connection", "transfer-encoding", "authorization", "cookie"];
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
 
-export default function CustomConfigCard({ providerId }) {
+export default function CustomConfigCard({ providerId, onSaved }) {
   const notify = useNotificationStore();
   const [expanded, setExpanded] = useState(false);
   const [rows, setRows] = useState([{ name: "", value: "" }]);
@@ -25,7 +25,7 @@ export default function CustomConfigCard({ providerId }) {
         if (cancelled || !data) return;
         // Effective set = registry built-ins with user overrides layered on top
         const builtinHeaders = data.builtinHeaders || {};
-        const effective = { ...builtinHeaders, ...(data.headers || {}) };
+        const effective = data.effectiveHeaders || { ...builtinHeaders, ...(data.headers || {}) };
         const headerRows = Object.entries(effective).map(([name, value]) => ({ name, value }));
         setBuiltin(builtinHeaders);
         setRows(headerRows.length ? headerRows : [{ name: "", value: "" }]);
@@ -72,12 +72,16 @@ export default function CustomConfigCard({ providerId }) {
         notify.error(err.error || "Failed to save");
         return;
       }
-      setHasOverride(Object.keys(headers).length > 0);
+      const data = await res.json();
+      if (data.effectiveHeaders) setRows(Object.entries(data.effectiveHeaders).map(([name, value]) => ({ name, value })));
+      setHasOverride(Object.keys(data.headers || {}).length > 0);
+      onSaved?.();
+      if (providerId === "codex") window.dispatchEvent(new Event("customModelChanged"));
       notify.success("Custom headers saved");
     } finally {
       setSaving(false);
     }
-  }, [rows, builtin, providerId, notify]);
+  }, [rows, builtin, providerId, onSaved, notify]);
 
   const resetToBuiltin = () => {
     setRows(Object.entries(builtin).map(([name, value]) => ({ name, value })));
@@ -107,6 +111,11 @@ export default function CustomConfigCard({ providerId }) {
 
       {expanded && (
         <div className="mt-3 border-t border-border pt-3">
+          {providerId === "codex" && (
+            <p className="mb-2 text-xs text-text-muted">
+              Model discovery and chat use the same Codex version. Reset and save to use automatic defaults.
+            </p>
+          )}
           <div className="flex flex-col gap-2">
             {rows.map((row, i) => {
               const overridden = row.name.trim() in builtin && row.value !== builtin[row.name.trim()];
@@ -178,4 +187,5 @@ export default function CustomConfigCard({ providerId }) {
 
 CustomConfigCard.propTypes = {
   providerId: PropTypes.string.isRequired,
+  onSaved: PropTypes.func,
 };

@@ -72,7 +72,13 @@ export function getCatalogLimits(provider, model) {
 // MODEL_PRICING. Server only (pricingRepo); null when the catalog has none.
 export function getCatalogPricing(provider, model) {
   if (!provider || !model) return null;
-  return load().prices[`${provider}:${baseId(model)}`] || null;
+  const prices = load().prices;
+  const id = baseId(model);
+  if (prices[`${provider}:${id}`]) return prices[`${provider}:${id}`];
+  if (provider !== "codex" && provider !== "cx") return null;
+  // Codex subscriptions often have no list price. Estimate with the same OpenAI model only.
+  const base = id.replace(/\([^()]+\)$/, "").replace(/-review$/, "").replace(/\[1m\]$/, "");
+  return prices[`codex:${base}`] || prices[`openai-codex:${base}`] || prices[`openai:${base}`] || null;
 }
 
 // Force a re-read on the next lookup (called right after a sync writes the file).

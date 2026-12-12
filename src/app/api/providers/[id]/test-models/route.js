@@ -23,6 +23,10 @@ export async function POST(request, { params }) {
     const alias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
 
     let models = getProviderModels(alias);
+    if (providerId === "codex") {
+      const { resolveCodexModels } = await import("@/sse/services/codexModels.js");
+      models = (await resolveCodexModels(connection)).models;
+    }
 
     const baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`;
 

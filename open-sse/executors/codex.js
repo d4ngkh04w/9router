@@ -1,5 +1,6 @@
 import { BaseExecutor } from "./base.js";
 import { CODEX_DEFAULT_INSTRUCTIONS } from "../config/codexInstructions.js";
+import { codexAccountId } from "../config/codexClient.js";
 import { PROVIDERS } from "../config/providers.js";
 import {
   refreshProviderCredentials,
@@ -35,7 +36,8 @@ const CODEX_SSE_USER_OUTPUT_PATTERNS = [
 ];
 const CODEX_SSE_PEEK_BYTES = 256 * 1024;
 const CODEX_MODEL_CAPACITY_MESSAGE = "Selected model is at capacity. Please try a different model.";
-function isCodexResponsesLiteModel(model) {
+function isCodexResponsesLiteModel(model, liveModel) {
+  if (liveModel?.responsesLite != null) return liveModel.responsesLite;
   const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
   return getProviderModels("cx").some((entry) => entry.id === baseId && entry.responsesLite === true);
 }
@@ -151,7 +153,14 @@ function resolveCacheSessionId(body, credentials) {
   });
 }
 
-function normalizeReasoningEffort(model, value) {
+function normalizeReasoningEffort(model, value, liveModel) {
+  const levels = liveModel?.thinking_levels;
+  if (levels?.length) {
+    if (levels.includes(value)) return value;
+    if (value === "none" || value === "minimal") return levels[0];
+    if (value === "max" || value === "ultra" || value === "xhigh") return levels.at(-1);
+    return liveModel.defaultEffort || levels[0];
+  }
   const supportedLevels = getThinkingLevels("codex", model);
   if (supportedLevels?.includes(value)) return value;
   if (isCodexResponsesLiteModel(model) && (value === "none" || value === "minimal")) return "low";
@@ -287,7 +296,7 @@ export class CodexExecutor extends BaseExecutor {
    */
   buildHeaders(credentials, stream = true, _url = null, model = null, body = null) {
     const headers = super.buildHeaders(credentials, stream);
-    if (isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
+    if (isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model), credentials?.codexModel) && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
       headers["x-openai-internal-codex-responses-lite"] = "true";
     }
     headers["session_id"] = this._currentSessionId || credentials?.connectionId || "default";
@@ -298,10 +307,7 @@ export class CodexExecutor extends BaseExecutor {
     // older/custom rows may use workspaceId/accountId. Prefer explicit workspaceId
     // but fall back to chatgptAccountId so requests don't cross-bind to the wrong
     // OpenAI account and surface as token_invalid after adding another account.
-    const accountId =
-      credentials?.providerSpecificData?.workspaceId ||
-      credentials?.providerSpecificData?.chatgptAccountId ||
-      credentials?.providerSpecificData?.accountId;
+    const accountId = codexAccountId(credentials?.providerSpecificData);
     if (typeof accountId === "string" && accountId && !headers["ChatGPT-Account-ID"]) {
       headers["ChatGPT-Account-ID"] = accountId;
     }
@@ -554,6 +560,8 @@ export class CodexExecutor extends BaseExecutor {
     const normalized = normalizeResponsesInput(body.input);
     if (normalized) body.input = normalized;
     const upstreamModel = getModelUpstreamId("cx", body.model || model);
+    const liveModel = credentials?.codexModel;
+    const lite = isCodexResponsesLiteModel(upstreamModel, liveModel);
     // Register hosted search before choosing transport; Lite cannot execute it.
     const autoWebSearch = body._autoCodexWebSearch === true;
     delete body._autoCodexWebSearch;
@@ -563,7 +571,7 @@ export class CodexExecutor extends BaseExecutor {
     // Hosted search cannot run from a Lite input prefix. When switching to
     // regular Responses, move all prefixed tools without duplicating definitions.
     let convertedLitePrefix = false;
-    if (isCodexResponsesLiteModel(upstreamModel) && Array.isArray(body.input)
+    if (lite && Array.isArray(body.input)
       && (body.tools?.some?.(tool => tool?.type === "web_search")
         || body.input.some(item => item?.type === "additional_tools" && item.tools?.some?.(tool => tool?.type === "web_search")))) {
       const tools = Array.isArray(body.tools) ? [...body.tools] : [];
@@ -579,7 +587,7 @@ export class CodexExecutor extends BaseExecutor {
       convertedLitePrefix = body.input.some(item => item?.type === "additional_tools");
       body.input = body.input.filter(item => item?.type !== "additional_tools");
     }
-    const responsesLite = isCodexResponsesLiteModel(upstreamModel)
+    const responsesLite = lite
       && !body.tools?.some?.(tool => tool?.type === "web_search");
 
     // Ensure input is present and non-empty (Codex API rejects empty input)
@@ -648,15 +656,14 @@ export class CodexExecutor extends BaseExecutor {
       }
     }
 
-    // Priority: explicit reasoning.effort > reasoning_effort param > model suffix > default (medium)
-    if (!body.reasoning) {
-      const effort = normalizeReasoningEffort(body.model, body.reasoning_effort || modelEffort || (responsesLite ? 'medium' : 'low'));
-      body.reasoning = responsesLite ? { effort } : { effort, summary: "auto" };
+    if (liveModel?.thinking_levels?.length === 0) {
+      delete body.reasoning;
     } else {
-      body.reasoning.effort = normalizeReasoningEffort(body.model, body.reasoning.effort);
+      const effort = body.reasoning?.effort || body.reasoning_effort || modelEffort || liveModel?.defaultEffort || (responsesLite ? "medium" : "low");
+      body.reasoning = { ...body.reasoning, effort: normalizeReasoningEffort(body.model, effort, liveModel) };
       if (!responsesLite && !body.reasoning.summary) body.reasoning.summary = "auto";
+      if (responsesLite) body.reasoning.context = "all_turns";
     }
-    if (responsesLite) body.reasoning.context = "all_turns";
     delete body.reasoning_effort;
 
     // Include reasoning encrypted content (required by Codex backend for reasoning models)

@@ -123,7 +123,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       getAzureDeploymentPool(conn.providerSpecificData).includes(model));
 
     // Filter out model-locked, excluded, and Antigravity quota-exhausted connections.
-    const availableConnections = connections.filter(c => {
+    let availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
       if (isModelLockActive(c, model)) return false;
       if (isAzureDeployment) {
@@ -132,7 +132,10 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         if (data?.deploymentMode !== "pool" && azurePoolOwnsModel && data?.deployment !== model) return false;
       }
       const enabled = c.providerSpecificData?.enabledModels;
-      if (providerId === "codex" && Array.isArray(enabled) && enabled.length && requestedModel && !enabled.includes(requestedModel)) return false;
+      if (providerId === "codex" && Array.isArray(enabled) && enabled.length && requestedModel) {
+        const id = requestedModel.replace(/\([^()]+\)\s*$/, "");
+        if (!enabled.some(m => m === requestedModel || m === id || m === `cx/${id}` || m === `codex/${id}`)) return false;
+      }
       // Antigravity: skip if live quota exhausted for this model
       if (isAntigravity && model && antigravityQuotaCache) {
         const connQuotas = antigravityQuotaCache.get(c.id);
@@ -184,6 +187,12 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       return null;
     }
 
+    // Rank only eligible accounts. Keep the full count for fallback after rejection.
+    const availableAccountCount = availableConnections.length;
+    if (options?.preferredConnectionIds?.size) {
+      const preferred = availableConnections.filter(c => options.preferredConnectionIds.has(c.id));
+      if (preferred.length) availableConnections = preferred;
+    }
     const settings = await getSettings();
     // Per-provider strategy overrides global setting
     const providerOverride = (settings.providerStrategies || {})[providerId] || {};
@@ -269,7 +278,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       connectionId: connection.id,
       // Eligible accounts left for this request. Executors use it to tell whether an
       // in-stream overload can still fail over to another account.
-      availableAccountCount: availableConnections.length,
+      availableAccountCount,
       // Include current status for optimization check
       testStatus: connection.testStatus,
       lastError: connection.lastError,

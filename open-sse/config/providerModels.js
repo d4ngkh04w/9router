@@ -150,13 +150,15 @@ export function getModelUpstreamId(aliasOrId, modelId, clientBody = null) {
     const resolvedBase = presetSuffix ? resolvedId.slice(0, presetMatch.index).trim() : resolvedId;
     return resolvedBase + (suffix || (presetSuffix && tier ? `(${tier})` : presetSuffix));
   }
-  if (aliasOrId === "cx" && typeof baseId === "string" && baseId.endsWith(CODEX_REVIEW_SUFFIX)) {
-    return baseId.slice(0, -CODEX_REVIEW_SUFFIX.length) + suffix;
+  if (aliasOrId === "cx" && typeof baseId === "string") {
+    const upstream = baseId.endsWith(CODEX_REVIEW_SUFFIX) ? baseId.slice(0, -CODEX_REVIEW_SUFFIX.length) : baseId;
+    return upstream.replace(/\[1m\]$/i, "") + suffix;
   }
   return baseId + suffix;
 }
 
 export function getModelQuotaFamily(aliasOrId, modelId) {
+  if (aliasOrId === "cx" && modelId?.replace(/\([^()]+\)\s*$/, "").endsWith(CODEX_REVIEW_SUFFIX)) return "review";
   const models = PROVIDER_MODELS[aliasOrId];
   return modelQuotaFamily(findModel(models, modelId, aliasOrId));
 }

@@ -159,6 +159,7 @@ export default function ModelSelectModal({
   const claudeModels = useLiveProviderModels(isOpen, claudeConnectionIds, "Claude");
   const commandcodeModels = useLiveProviderModels(isOpen, commandcodeConnectionIds, "CommandCode");
   const ccodeModels = useLiveProviderModels(isOpen, ccodeConnectionIds, "CCode");
+  const codexModels = useLiveProviderModels(isOpen, liveConnectionIdsByProvider.codex, "Codex");
 
 
   const fetchCombos = async () => {
@@ -240,6 +241,7 @@ export default function ModelSelectModal({
       claude: claudeModels,
       commandcode: commandcodeModels,
       ccode: ccodeModels,
+      codex: codexModels,
     };
 
     // Kinds where the provider IS the model (no per-model selection needed)
@@ -453,6 +455,7 @@ export default function ModelSelectModal({
     // Filter by enabledModels if explicitly configured on any active connection for this provider
     Object.entries(groups).forEach(([providerId, group]) => {
       const providerConns = filteredActiveProviders.filter((p) => p.provider === providerId);
+      if (providerId === "codex" && providerConns.some(c => !c.providerSpecificData?.enabledModels?.length)) return;
       const explicitEnabled = [];
       for (const conn of providerConns) {
         if (Array.isArray(conn.providerSpecificData?.enabledModels) && conn.providerSpecificData.enabledModels.length > 0) {
@@ -473,7 +476,7 @@ export default function ModelSelectModal({
     });
 
     return groups;
-  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, disabledModels, kindFilter, effectiveConnections, deactivatedProviderIds, cursorModels, clineModels, clinepassModels, zedModels, claudeModels, commandcodeModels, ccodeModels]);
+  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, disabledModels, kindFilter, effectiveConnections, deactivatedProviderIds, cursorModels, clineModels, clinepassModels, zedModels, claudeModels, commandcodeModels, ccodeModels, codexModels]);
 
   // Parse search query into structured query (regex, positive tokens, negative tokens)
   const parsedQuery = useMemo(() => parseSearchQuery(searchQuery), [searchQuery]);

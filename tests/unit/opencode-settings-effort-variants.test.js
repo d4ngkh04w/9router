@@ -13,6 +13,11 @@ const fsMock = vi.hoisted(() => ({
 }));
 
 vi.mock("fs/promises", () => ({ default: fsMock, ...fsMock }));
+vi.mock("@/sse/services/codexModels.js", () => ({
+  getCodexCatalog: async () => ({ models: new Map([["fixture", {
+    thinking_levels: ["low", "high"], contextLength: 400000, maxTokens: 64000, isVL: false, capabilities: { audioInput: true },
+  }]]) }),
+}));
 vi.mock("../../src/app/api/cli-tools/resolveApiKey.js", () => ({
   resolveCliApiKey: vi.fn(async () => "test-key"),
 }));
@@ -23,6 +28,15 @@ const post = (body) => POST({ json: async () => body });
 const written = () => JSON.parse(fsMock.store).provider["9router"].models;
 
 describe("opencode-settings POST effort variants", () => {
+  it("exports live Codex limits, input modalities and only supported efforts", async () => {
+    fsMock.store = null;
+    await post({ baseUrl: "http://localhost:20128", models: ["cx/fixture"] });
+    const model = written()["cx/fixture"];
+    expect(model.limit).toEqual({ context: 400000, output: 64000 });
+    expect(model.modalities.input).toEqual(["text", "audio"]);
+    expect(Object.keys(model.variants)).toEqual(["low", "high"]);
+  });
+
   it("writes variants from the levels 9Router offers for the model", async () => {
     fsMock.store = null;
     await post({ baseUrl: "http://localhost:20128", models: ["cc/claude-haiku-5-5"] });

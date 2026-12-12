@@ -14,6 +14,8 @@
 // 2. surviving custom rows resolve caps through the provider id, not the alias.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+vi.mock("@/lib/localDb", () => ({ getProviderConnections: async () => [] }));
+
 vi.mock("@/models", () => ({
   getModelAliases: vi.fn(async () => ({})),
   setModelAlias: vi.fn(),

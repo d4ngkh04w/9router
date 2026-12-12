@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { PROVIDERS } from "open-sse/config/providers.js";
+import { CODEX_STABLE_VERSION, codexClientHeaders } from "open-sse/config/codexClient.js";
 import { resolveProviderAlias } from "open-sse/services/model.js";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ const BLOCKED_HEADERS = new Set([
  * Validate + normalize an override payload. Returns { override } or { error }.
  * An override with no headers is normalized to null (= delete).
  */
-function normalizeOverride({ headers }) {
+function normalizeOverride({ headers }, provider) {
   const out = {};
 
   if (headers !== undefined && headers !== null) {
@@ -50,6 +51,9 @@ function normalizeOverride({ headers }) {
       if (BLOCKED_HEADERS.has(name.toLowerCase())) {
         return { error: `Header ${name} cannot be overridden` };
       }
+      if (provider === "codex" && name.toLowerCase() === "version" && !CODEX_STABLE_VERSION.test(value)) {
+        return { error: "Codex version must be a stable x.y.z version" };
+      }
       clean[name] = value;
     }
     if (Object.keys(clean).length) out.headers = clean;
@@ -72,11 +76,11 @@ export async function GET(request, { params }) {
     // URL may use an alias (gcli, cc…) — key everything by canonical registry id
     const canonical = resolveProviderAlias(id);
     const override = (await readOverrides())[canonical] || {};
-    // Built-in headers come straight from the registry transport — single source of
-    // truth, so the UI pre-fills exactly what this provider sends upstream.
+    // Keep defaults separate so Reset removes even a version pin equal to today's latest.
     return NextResponse.json({
       headers: override.headers || {},
-      builtinHeaders: PROVIDERS[canonical]?.headers || {},
+      ...(canonical === "codex" && override.headers ? { effectiveHeaders: await codexClientHeaders(override.headers) } : {}),
+      builtinHeaders: canonical === "codex" ? await codexClientHeaders() : PROVIDERS[canonical]?.headers || {},
     });
   } catch (error) {
     console.log("Error getting provider overrides:", error);
@@ -93,7 +97,7 @@ export async function PUT(request, { params }) {
     const { id } = await params;
     const canonical = resolveProviderAlias(id);
     const body = await request.json().catch(() => ({}));
-    const { override, error } = normalizeOverride(body);
+    const { override, error } = normalizeOverride(body, canonical);
     if (error) {
       return NextResponse.json({ error }, { status: 400 });
     }
@@ -102,7 +106,10 @@ export async function PUT(request, { params }) {
     if (override) next[canonical] = override;
     else delete next[canonical];
     await updateSettings({ providerOverrides: next });
-    return NextResponse.json({ headers: override?.headers || {} });
+    return NextResponse.json({
+      headers: override?.headers || {},
+      ...(canonical === "codex" ? { effectiveHeaders: await codexClientHeaders(override?.headers) } : {}),
+    });
   } catch (error) {
     console.log("Error saving provider overrides:", error);
     return NextResponse.json({ error: "Failed to save overrides" }, { status: 500 });

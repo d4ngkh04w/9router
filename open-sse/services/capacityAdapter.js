@@ -77,13 +77,13 @@ export function getActiveAdapterStrategy(requiredCapabilities, settings) {
   return "fallback";
 }
 
-function modelSatisfies(modelStr, requiredHard) {
+function modelSatisfies(modelStr, requiredHard, resolveCaps) {
   const slash = modelStr.indexOf("/");
   // Combo members keep the operator-facing alias (e.g. "kr/auto"); capability
   // entries are keyed by provider id ("kiro"), so resolve it before lookup.
   const provider = slash > 0 ? resolveProviderAlias(modelStr.slice(0, slash)) : "";
   const model = slash > 0 ? modelStr.slice(slash + 1) : modelStr;
-  const caps = getCapabilitiesForModel(provider, model);
+  const caps = resolveCaps?.(modelStr) ?? getCapabilitiesForModel(provider, model);
   return requiredHard.every((c) => caps[c] === true);
 }
 
@@ -93,12 +93,12 @@ function modelSatisfies(modelStr, requiredHard) {
 // original models follow as fallback. Leaves `models` untouched when the
 // original list already covers it (combo.js's reorderByCapabilities handles
 // that case via autoSwitch).
-export function augmentModelsWithCapacityAdapter(models, requiredCapabilities, settings) {
+export function augmentModelsWithCapacityAdapter(models, requiredCapabilities, settings, resolveCaps) {
   const hard = [...(requiredCapabilities || [])].filter((c) => HARD_CAPS.has(c));
   if (hard.length === 0 || !Array.isArray(models) || models.length === 0) return models;
-  if (models.some((m) => modelSatisfies(m, hard))) return models;
+  if (models.some((m) => modelSatisfies(m, hard, resolveCaps))) return models;
 
-  const pool = getCapacityAdapterModels(settings).filter((m) => !models.includes(m) && modelSatisfies(m, hard));
+  const pool = getCapacityAdapterModels(settings).filter((m) => !models.includes(m) && modelSatisfies(m, hard, resolveCaps));
   if (pool.length === 0) return models;
   return [...pool, ...models];
 }
@@ -161,7 +161,7 @@ export function stripHistoryForContext(body, contextWindow) {
 
 // Wrap a handleSingleModel callback so calls to a capacity-adapter model strip
 // history to fit its context window first. No-op passthrough when the pool is empty.
-export function withCapacityAdapterStripping(handleSingleModel, adapterModels) {
+export function withCapacityAdapterStripping(handleSingleModel, adapterModels, resolveCaps) {
   const adapterSet = new Set(adapterModels);
   if (adapterSet.size === 0) return handleSingleModel;
   return (body, modelStr, ...rest) => {
@@ -169,7 +169,7 @@ export function withCapacityAdapterStripping(handleSingleModel, adapterModels) {
       const slash = modelStr.indexOf("/");
       const provider = slash > 0 ? modelStr.slice(0, slash) : "";
       const model = slash > 0 ? modelStr.slice(slash + 1) : modelStr;
-      const { contextWindow } = getCapabilitiesForModel(provider, model);
+      const { contextWindow } = resolveCaps?.(modelStr) ?? getCapabilitiesForModel(provider, model);
       body = stripHistoryForContext(body, contextWindow);
     }
     return handleSingleModel(body, modelStr, ...rest);

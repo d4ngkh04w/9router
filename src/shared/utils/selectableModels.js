@@ -40,7 +40,7 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS)
 // Providers with per-account live catalogs via /api/providers/[id]/models.
 // Single source of truth: ModelSelectModal and the CLI-tool cards import this, so a
 // provider supported by that route cannot be missing from just one picker.
-export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "ccode"];
+export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "ccode", "codex"];
 
 /**
  * Capabilities carried by a live catalog row, when the provider reports any.
@@ -368,6 +368,7 @@ export function buildModelGroups({
   // Filter by enabledModels if explicitly configured on any active connection for this provider
   Object.entries(groups).forEach(([providerId, group]) => {
     const providerConns = filteredActiveProviders.filter((p) => p.provider === providerId);
+    if (providerId === "codex" && providerConns.some(c => !c.providerSpecificData?.enabledModels?.length)) return;
     const explicitEnabled = [];
     for (const conn of providerConns) {
       if (Array.isArray(conn.providerSpecificData?.enabledModels) && conn.providerSpecificData.enabledModels.length > 0) {

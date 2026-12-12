@@ -89,6 +89,7 @@ describe("1-hour cache write tracking", () => {
 describe("prices synced from models.dev", () => {
   let build, toPricing, getCatalogPricing, invalidateCatalog;
   const upstream = {
+    openai: { models: { "gpt-future": { cost: { input: 8, output: 40, cache_read: 0.4 } } } },
     anthropic: { models: {
       "claude-sonnet-5-5": { cost: { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 } },
       "claude-haiku-5-5": { cost: { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125,
@@ -120,6 +121,11 @@ describe("prices synced from models.dev", () => {
     expect(getCatalogPricing("anthropic", "claude-sonnet-5-5")).toMatchObject({ cached: 0.1 });
     expect(getCatalogPricing("claude", "claude-sonnet-5-5")).toMatchObject({ cached: 0.1 });
     expect(getCatalogPricing("anthropic", "claude-no-cost")).toBeNull();
+  });
+
+  it("estimates Codex variants from the matching OpenAI list price only", () => {
+    expect(getCatalogPricing("codex", "gpt-future[1m]-review(high)")).toMatchObject({ input: 8, output: 40, cached: 0.4 });
+    expect(getCatalogPricing("other", "gpt-future")).toBeNull();
   });
 
   it("is preferred over the static tables by the pricing repo", async () => {
