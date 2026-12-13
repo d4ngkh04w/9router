@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
+import ProviderQuotaGroups from "./ProviderQuotaGroups";
+import { fetchQuotaConnections } from "./providerGroups";
 import Toggle from "@/shared/components/Toggle";
 import Tooltip from "@/shared/components/Tooltip";
 import { useDialogBehavior } from "@/shared/components/Modal";
@@ -13,30 +15,17 @@ import {
   getHiddenQuotaRows,
   getQuotaVisibilityKey,
   getConnectionLabel,
-  getConnectionQuotaRemaining,
   getEarliestQuotaResetTime,
   getQuotaAvailability,
   sortVisibleConnections,
   buildLoadingState,
   filterQuotaStateByConnections,
-  getConnectionsEmptyMessage,
-  getPageSizeLabel,
-  getConnectionsPaginationSummary,
-  getSafePagination,
-  getSafeTotals,
-  shouldResetPage,
-  getPaginationPageValue,
-  getProviderOptions,
-  reconcileConnectionsPage,
   getQuotaCache,
   setQuotaCache,
   QUOTA_CACHE_KEY,
   REFRESH_INTERVAL_MS,
   CLAUDE_REFRESH_INTERVAL_MS,
   AUTO_REFRESH_STORAGE_KEY,
-  CONNECTIONS_PAGE_SIZE,
-  ACCOUNT_PAGE_SIZE_OPTIONS,
-  ACCOUNT_PAGE_SIZE_MAX,
   ACCOUNT_FILTER_OPTIONS,
   QUOTA_SORT_OPTIONS,
 } from "./utils";
@@ -212,67 +201,23 @@ export default function ProviderLimits() {
   const [expiringFirst, setExpiringFirst] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [bulkToggling, setBulkToggling] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(CONNECTIONS_PAGE_SIZE);
-  const [customPageSizeInput, setCustomPageSizeInput] = useState(
-    String(CONNECTIONS_PAGE_SIZE),
-  );
-  const [pagination, setPagination] = useState({
-    page: 1,
-    pageSize: CONNECTIONS_PAGE_SIZE,
-    total: 0,
-    totalPages: 1,
-  });
-  const [totals, setTotals] = useState({
-    eligibleConnections: 0,
-    providerFilteredConnections: 0,
-  });
-
   const intervalRef = useRef(null);
   const countdownRef = useRef(null);
   const tickCountRef = useRef(0);
 
-  const fetchConnections = useCallback(
-    async (targetPage = page) => {
-      try {
-        const params = new URLSearchParams({
-          page: String(targetPage),
-          pageSize: String(pageSize),
-          accountStatus: accountFilter,
-          sort: "priority",
-        });
-
-        if (providerFilter !== "all") {
-          params.set("provider", providerFilter);
-        }
-
-        const response = await fetch(
-          `/api/providers/client?${params.toString()}`,
-        );
-        if (!response.ok) throw new Error("Failed to fetch connections");
-
-        const data = await response.json();
-        const connectionList = data.connections || [];
-        const nextPagination = getSafePagination(data.pagination, pageSize);
-        const nextTotals = getSafeTotals(data.totals, connectionList.length);
-
-        setConnections(connectionList);
-        setProviderOptions(getProviderOptions(data.providerOptions));
-        setPagination(nextPagination);
-        setTotals(nextTotals);
-        setPage(getPaginationPageValue(data.pagination, targetPage));
-        return connectionList;
-      } catch (error) {
-        console.error("Error fetching connections:", error);
-        setConnections([]);
-        setProviderOptions([]);
-        setPagination({ page: 1, pageSize, total: 0, totalPages: 1 });
-        setTotals({ eligibleConnections: 0, providerFilteredConnections: 0 });
-        return [];
-      }
-    },
-    [accountFilter, expiringFirst, page, pageSize, providerFilter],
-  );
+  const fetchConnections = useCallback(async () => {
+    try {
+      const data = await fetchQuotaConnections(providerFilter, accountFilter);
+      setConnections(data.connections);
+      setProviderOptions(data.providerOptions);
+      return data.connections;
+    } catch (error) {
+      console.error("Error fetching connections:", error);
+      setConnections([]);
+      setProviderOptions([]);
+      return [];
+    }
+  }, [accountFilter, providerFilter]);
 
   // Fetch quota for a specific connection
   const fetchQuota = useCallback(async (connectionId, provider, { force = false } = {}) => {
@@ -456,7 +401,7 @@ export default function ProviderLimits() {
             }
           }
 
-          await reconcileConnectionsPage(fetchConnections, page);
+          await fetchConnections();
         }
       } catch (error) {
         console.error("Error deleting connection:", error);
@@ -464,7 +409,7 @@ export default function ProviderLimits() {
         setDeletingId(null);
       }
     },
-    [fetchConnections, page],
+    [fetchConnections],
   );
 
   const handleToggleConnectionActive = useCallback(
@@ -481,7 +426,7 @@ export default function ProviderLimits() {
             const next = { ...prev };
             return next;
           });
-          await reconcileConnectionsPage(fetchConnections, page);
+          await fetchConnections();
         }
       } catch (error) {
         console.error("Error updating connection status:", error);
@@ -489,7 +434,7 @@ export default function ProviderLimits() {
         setTogglingId(null);
       }
     },
-    [fetchConnections, page],
+    [fetchConnections],
   );
 
   const handleUpdateConnection = useCallback(
@@ -546,7 +491,7 @@ export default function ProviderLimits() {
       force || conn.provider !== "claude" || tick % claudeEvery === 0;
 
     try {
-      const visibleConnections = await fetchConnections(page);
+      const visibleConnections = await fetchConnections();
 
       setLoading(buildLoadingState(visibleConnections));
       setErrors((prev) =>
@@ -568,12 +513,12 @@ export default function ProviderLimits() {
     } finally {
       setRefreshingAll(false);
     }
-  }, [refreshingAll, fetchConnections, fetchQuota, page]);
+  }, [refreshingAll, fetchConnections, fetchQuota]);
 
   useEffect(() => {
     const initializeData = async () => {
       setConnectionsLoading(true);
-      const visibleConnections = await fetchConnections(page);
+      const visibleConnections = await fetchConnections();
       setConnectionsLoading(false);
 
       // Always fetch fresh quota on mount, no cache display
@@ -592,7 +537,7 @@ export default function ProviderLimits() {
     };
 
     initializeData();
-  }, [fetchConnections, fetchQuota, page]);
+  }, [fetchConnections, fetchQuota]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -812,14 +757,14 @@ export default function ProviderLimits() {
             }),
           ),
         );
-        await reconcileConnectionsPage(fetchConnections, page);
+        await fetchConnections();
       } catch (error) {
         console.error("Error bulk toggling connections:", error);
       } finally {
         setBulkToggling(false);
       }
     },
-    [bulkToggling, fetchConnections, page],
+    [bulkToggling, fetchConnections],
   );
 
   const depletedIds = sortedConnections
@@ -832,16 +777,8 @@ export default function ProviderLimits() {
 
   const selectedProviderLabel =
     providerFilter === "all" ? "All providers" : providerLabel(providerFilter);
-  const hasEligibleConnections = totals.eligibleConnections > 0;
+  const hasEligibleConnections = providerOptions.length > 0 || connections.length > 0;
   const hasVisibleConnections = sortedConnections.length > 0;
-  const emptyState = getConnectionsEmptyMessage(
-    totals,
-    providerFilter,
-    accountFilter,
-  );
-  const connectionsPageSummary = getConnectionsPaginationSummary(pagination);
-  const isCustomPageSize = !ACCOUNT_PAGE_SIZE_OPTIONS.includes(pageSize);
-  const pageSizeLabel = getPageSizeLabel(pageSize, isCustomPageSize);
 
   if (!connectionsLoading && !hasEligibleConnections) {
     return (
@@ -856,24 +793,6 @@ export default function ProviderLimits() {
           <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">
             Connect to providers with OAuth to track your API quota limits and
             usage.
-          </p>
-        </div>
-      </Card>
-    );
-  }
-
-  if (!connectionsLoading && !hasVisibleConnections) {
-    return (
-      <Card padding="lg">
-        <div className="text-center py-12">
-          <span className="material-symbols-outlined text-[64px] text-text-muted opacity-20">
-            {emptyState.icon}
-          </span>
-          <h3 className="mt-4 text-lg font-semibold text-text-primary">
-            {emptyState.title}
-          </h3>
-          <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">
-            {emptyState.description}
           </p>
         </div>
       </Card>
@@ -929,9 +848,6 @@ export default function ProviderLimits() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (shouldResetPage(providerFilter, "all")) {
-                        setPage(1);
-                      }
                       setProviderFilter("all");
                       setProviderMenuOpen(false);
                     }}
@@ -954,9 +870,6 @@ export default function ProviderLimits() {
                         key={provider}
                         type="button"
                         onClick={() => {
-                          if (shouldResetPage(providerFilter, provider)) {
-                            setPage(1);
-                          }
                           setProviderFilter(provider);
                           setProviderMenuOpen(false);
                         }}
@@ -992,9 +905,6 @@ export default function ProviderLimits() {
               value={accountFilter}
               onChange={(event) => {
                 const nextValue = event.target.value;
-                if (shouldResetPage(accountFilter, nextValue)) {
-                  setPage(1);
-                }
                 setAccountFilter(nextValue);
               }}
               className="h-9 rounded-full pl-9 text-xs text-text-primary lg-inset outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10"
@@ -1043,7 +953,7 @@ export default function ProviderLimits() {
             onClick={() => bulkSetActive(depletedIds, false)}
             disabled={bulkToggling || !depletedIds.length}
             className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-red-500 lg-inset transition-colors disabled:opacity-50"
-            title="Disable connections with depleted quota on the current page"
+            title="Disable connections with depleted quota matching the current filters"
           >
             <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>block</span>
             <span className="hidden sm:inline">Turn off Empty</span>
@@ -1055,7 +965,7 @@ export default function ProviderLimits() {
             onClick={() => bulkSetActive(availableIds, true)}
             disabled={bulkToggling || !availableIds.length}
             className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-emerald-500 lg-inset transition-colors disabled:opacity-50"
-            title="Enable connections that still have quota on the current page"
+            title="Enable connections that still have quota matching the current filters"
           >
             <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
               check_circle
@@ -1106,16 +1016,22 @@ export default function ProviderLimits() {
         </div>
       </div>
 
-      {/* Provider cards: 2 columns, compact */}
-      {expiringFirst && (
-        <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-          Expiring-first currently reorders accounts inside the current page.
-          Cross-page ordering still follows backend pagination.
-        </div>
+      {!connectionsLoading && !hasVisibleConnections && (
+        <Card padding="lg" className="text-center">
+          <h3 className="text-lg font-semibold text-text-primary">No Accounts Match Current Filters</h3>
+          <p className="mt-2 text-sm text-text-muted">Try changing the provider or account status filter.</p>
+        </Card>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {sortedConnections.map((conn) => {
+      <ProviderQuotaGroups
+        connections={sortedConnections}
+        quotaData={quotaData}
+        visibility={quotaVisibility}
+        loading={loading}
+        errors={errors}
+        providerLabel={providerLabel}
+      >
+        {(conn) => {
           const quota = quotaData[conn.id];
           const isLoading = loading[conn.id];
           const error = errors[conn.id];
@@ -1136,80 +1052,62 @@ export default function ProviderLimits() {
             <Card
               key={conn.id}
               padding="none"
-              className={`min-w-0 ${isInactive ? "opacity-60" : ""}`}
+              className={`@container min-w-0 ${isInactive ? "opacity-60" : ""}`}
             >
               <div className="px-3 py-2 border-b border-black/10 dark:border-white/10">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 shrink-0 rounded-md flex items-center justify-center overflow-hidden">
-                      <ProviderIcon
-                        src={`/providers/${conn.provider}.png`}
-                        alt={conn.provider}
-                        size={32}
-                        className="object-contain"
-                        fallbackText={
-                          conn.provider?.slice(0, 2).toUpperCase() || "PR"
-                        }
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-semibold text-text-primary truncate">
-                        {providerLabel(conn.provider)}
-                      </h3>
-                      {getConnectionLabel(conn) ? (
-                        <p className="text-xs text-text-muted truncate">
-                          {getConnectionLabel(conn)}
-                        </p>
-                      ) : null}
-                      {getConnectionSecondaryLabel(conn) ? (
-                        <p className="text-[11px] text-text-muted/80 truncate">
-                          {getConnectionSecondaryLabel(conn)}
-                        </p>
-                      ) : null}
-                      {conn.provider === "kiro" && (
-                        <div className="mt-1 flex flex-wrap items-center gap-1">
-                          <span className="rounded-full bg-brand-500/10 px-2 py-0.5 text-[10px] font-semibold text-brand-600 dark:text-brand-300">
-                            {kiroMethodLabel(conn)}
+                <div className="flex flex-col gap-2 @min-[480px]:flex-row @min-[480px]:items-center @min-[480px]:justify-between">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-text-primary truncate" title={getConnectionLabel(conn)}>
+                      {getConnectionLabel(conn) || providerLabel(conn.provider)}
+                    </h3>
+                    {getConnectionSecondaryLabel(conn) ? (
+                      <p className="text-[11px] text-text-muted/80 truncate">
+                        {getConnectionSecondaryLabel(conn)}
+                      </p>
+                    ) : null}
+                    {conn.provider === "kiro" && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <span className="rounded-full bg-brand-500/10 px-2 py-0.5 text-[10px] font-semibold text-brand-600 dark:text-brand-300">
+                          {kiroMethodLabel(conn)}
+                        </span>
+                        {kiroRegion(conn) && (
+                          <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                            {kiroRegion(conn)}
                           </span>
-                          {kiroRegion(conn) && (
-                            <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
-                              {kiroRegion(conn)}
-                            </span>
-                          )}
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              isInactive
-                                ? "bg-surface-2 text-text-muted"
-                                : conn.testStatus === "active" || conn.testStatus === "success"
-                                  ? "bg-green-500/10 text-green-700 dark:text-green-400"
-                                  : conn.testStatus === "error" || conn.testStatus === "expired" || conn.testStatus === "unavailable"
-                                    ? "bg-red-500/10 text-red-600 dark:text-red-400"
-                                    : "bg-surface-2 text-text-muted"
-                            }`}
+                        )}
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            isInactive
+                              ? "bg-surface-2 text-text-muted"
+                              : conn.testStatus === "active" || conn.testStatus === "success"
+                                ? "bg-green-500/10 text-green-700 dark:text-green-400"
+                                : conn.testStatus === "error" || conn.testStatus === "expired" || conn.testStatus === "unavailable"
+                                  ? "bg-red-500/10 text-red-600 dark:text-red-400"
+                                  : "bg-surface-2 text-text-muted"
+                          }`}
+                        >
+                          {isInactive ? "disabled" : conn.testStatus || "unknown"}
+                        </span>
+                        {conn.providerSpecificData?.profileArn && (
+                          <button
+                            type="button"
+                            onClick={() => copy(conn.providerSpecificData.profileArn, conn.id)}
+                            title={conn.providerSpecificData.profileArn}
+                            className="inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-[10px] text-text-muted transition-colors hover:text-primary"
                           >
-                            {isInactive ? "disabled" : conn.testStatus || "unknown"}
-                          </span>
-                          {conn.providerSpecificData?.profileArn && (
-                            <button
-                              type="button"
-                              onClick={() => copy(conn.providerSpecificData.profileArn, conn.id)}
-                              title={conn.providerSpecificData.profileArn}
-                              className="inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-[10px] text-text-muted transition-colors hover:text-primary"
-                            >
-                              <span className="material-symbols-outlined text-[12px]">
-                                {copied === conn.id ? "check" : "content_copy"}
-                              </span>
-                              <code className="truncate font-mono">
-                                {conn.providerSpecificData.profileArn}
-                              </code>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                            <span className="material-symbols-outlined text-[12px]">
+                              {copied === conn.id ? "check" : "content_copy"}
+                            </span>
+                            <code className="truncate font-mono">
+                              {conn.providerSpecificData.profileArn}
+                            </code>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1 shrink-0">
                     {(isCodex || claudeReset) && (
                       <>
                         <Tooltip
@@ -1408,131 +1306,8 @@ export default function ProviderLimits() {
               </div>
             </Card>
           );
-        })}
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface-2 px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-text-muted">{connectionsPageSummary}</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={isCustomPageSize ? "custom" : String(pageSize)}
-                onChange={(event) => {
-                  const nextValue = event.target.value;
-                  if (nextValue === "custom") return;
-                  const nextPageSize = Number.parseInt(nextValue, 10);
-                  if (Number.isFinite(nextPageSize)) {
-                    setPage(1);
-                    setPageSize(nextPageSize);
-                    setCustomPageSizeInput(String(nextPageSize));
-                  }
-                }}
-                className="h-9 rounded-full px-3 text-xs text-text-primary lg-inset outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10"
-                aria-label="Accounts per page"
-              >
-                {ACCOUNT_PAGE_SIZE_OPTIONS.map((option) => (
-                  <option key={option} value={String(option)}>
-                    {option} / page
-                  </option>
-                ))}
-                <option value="custom">Custom</option>
-              </select>
-              <input
-                type="number"
-                min="1"
-                max={String(ACCOUNT_PAGE_SIZE_MAX)}
-                inputMode="numeric"
-                value={customPageSizeInput}
-                onChange={(event) => setCustomPageSizeInput(event.target.value)}
-                onBlur={() => {
-                  const parsedValue = Number.parseInt(customPageSizeInput, 10);
-                  if (!Number.isFinite(parsedValue)) {
-                    setCustomPageSizeInput(String(pageSize));
-                    return;
-                  }
-                  const nextPageSize = Math.min(ACCOUNT_PAGE_SIZE_MAX, Math.max(1, parsedValue));
-                  setPage(1);
-                  setPageSize(nextPageSize);
-                  setCustomPageSizeInput(String(nextPageSize));
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  const parsedValue = Number.parseInt(customPageSizeInput, 10);
-                  if (!Number.isFinite(parsedValue)) {
-                    setCustomPageSizeInput(String(pageSize));
-                    return;
-                  }
-                  const nextPageSize = Math.min(ACCOUNT_PAGE_SIZE_MAX, Math.max(1, parsedValue));
-                  setPage(1);
-                  setPageSize(nextPageSize);
-                  setCustomPageSizeInput(String(nextPageSize));
-                }}
-                className="h-8 w-20 rounded-[12px] lg-inset px-2 text-xs text-text-primary outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10"
-                aria-label="Custom accounts per page"
-                placeholder="Custom"
-              />
-              <span className="text-xs text-text-muted">Page {pagination.page} / {pagination.totalPages}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setPage(1)}
-                disabled={
-                  pagination.page <= 1 || connectionsLoading || refreshingAll
-                }
-                className="flex h-8 items-center rounded-lg border border-black/10 px-3 text-xs text-text-primary transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/5"
-              >
-                First Page
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setPage((currentPage) => Math.max(1, currentPage - 1))
-                }
-                disabled={
-                  pagination.page <= 1 || connectionsLoading || refreshingAll
-                }
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-black/10 text-text-primary transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/5"
-                aria-label="Previous accounts page"
-              >
-                <span className="material-symbols-outlined text-[16px]">
-                  chevron_left
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setPage((currentPage) =>
-                    Math.min(pagination.totalPages, currentPage + 1),
-                  )
-                }
-                disabled={
-                  pagination.page >= pagination.totalPages ||
-                  connectionsLoading ||
-                  refreshingAll
-                }
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-black/10 text-text-primary transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/5"
-                aria-label="Next accounts page"
-              >
-                <span className="material-symbols-outlined text-[16px]">
-                  chevron_right
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPage(pagination.totalPages)}
-                disabled={
-                  pagination.page >= pagination.totalPages ||
-                  connectionsLoading ||
-                  refreshingAll
-                }
-                className="flex h-8 items-center rounded-lg border border-black/10 px-3 text-xs text-text-primary transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/5"
-              >
-                Last Page
-              </button>
-            </div>
-          </div>
-        </div>
+        }}
+      </ProviderQuotaGroups>
 
       <ConfirmModal
         isOpen={Boolean(resetConfirmState)}
