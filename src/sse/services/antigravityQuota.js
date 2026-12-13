@@ -241,6 +241,7 @@ async function _doRefresh(connectionId, accessToken, providerSpecificData, now) 
     const proxyOptions = {
       connectionProxyEnabled: proxyCfg.connectionProxyEnabled === true,
       connectionProxyUrl: proxyCfg.connectionProxyUrl || "",
+      connectionProxyCa: proxyCfg.connectionProxyCa,
       connectionNoProxy: proxyCfg.connectionNoProxy || "",
       vercelRelayUrl: proxyCfg.vercelRelayUrl || "",
       strictProxy: proxyCfg.strictProxy === true,

@@ -554,11 +554,7 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
   }
 
   const { proxyAwareFetch } = await import("open-sse/utils/proxyFetch.js");
-  return proxyAwareFetch(url, options, {
-    connectionProxyEnabled: true,
-    connectionProxyUrl: effectiveProxy.connectionProxyUrl,
-    connectionNoProxy: effectiveProxy.connectionNoProxy || "",
-  });
+  return proxyAwareFetch(url, options, effectiveProxy);
 }
 
 async function testApiKeyConnection(connection, effectiveProxy = null) {
@@ -1043,7 +1039,7 @@ export async function testSingleConnection(id) {
   const effectiveProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
 
   if (effectiveProxy.connectionProxyEnabled && effectiveProxy.connectionProxyUrl && !effectiveProxy.vercelRelayUrl) {
-    const proxyResult = await testProxyUrl({ proxyUrl: effectiveProxy.connectionProxyUrl });
+    const proxyResult = await testProxyUrl({ proxyUrl: effectiveProxy.connectionProxyUrl, caPem: effectiveProxy.connectionProxyCa });
     if (!proxyResult.ok) {
       const proxyError = proxyResult.error || `Proxy test failed with status ${proxyResult.status}`;
       await updateProviderConnection(id, {

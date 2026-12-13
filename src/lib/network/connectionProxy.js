@@ -134,6 +134,7 @@ export async function resolveConnectionProxyConfig(
 
           connectionProxyEnabled: true,
           connectionProxyUrl: proxyUrl,
+          connectionProxyCa: proxyPool.caPem || "",
           connectionNoProxy: noProxy,
 
           strictProxy: proxyPool.strictProxy === true,

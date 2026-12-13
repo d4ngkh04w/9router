@@ -25,6 +25,7 @@ function buildProxyOptions(config) {
   return {
     connectionProxyEnabled: config.connectionProxyEnabled === true,
     connectionProxyUrl: config.connectionProxyUrl || "",
+    connectionProxyCa: config.connectionProxyCa,
     connectionNoProxy: config.connectionNoProxy || "",
     vercelRelayUrl: config.vercelRelayUrl || "",
     strictProxy: false,

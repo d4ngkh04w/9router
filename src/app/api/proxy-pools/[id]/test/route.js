@@ -45,7 +45,7 @@ export async function POST(request, { params }) {
 
     const result = proxyPool.type === "vercel" || proxyPool.type === "cloudflare" || proxyPool.type === "deno" || proxyPool.type === "netlify"
       ? await testVercelRelay(proxyPool.proxyUrl)
-      : await testProxyUrl({ proxyUrl: proxyPool.proxyUrl });
+      : await testProxyUrl({ proxyUrl: proxyPool.proxyUrl, caPem: proxyPool.caPem });
     const now = new Date().toISOString();
 
     await updateProxyPool(id, {

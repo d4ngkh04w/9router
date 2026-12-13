@@ -176,7 +176,7 @@ describe("proxyAwareFetch delegates the proxy to the transport adapter", () => {
   });
 
   it("fail-closed: strictProxy surfaces the adapter failure instead of falling back to direct", async () => {
-    const adapter = vi.fn().mockRejectedValue(new Error("proxy tunnel refused"));
+    const adapter = Object.assign(vi.fn().mockRejectedValue(new Error("proxy tunnel refused")), { proxyCapable: true });
     const { proxyAwareFetch } = await import("../../open-sse/utils/proxyFetch.js");
 
     await expect(proxyAwareFetch("https://opencode.ai/a", { directFetch: adapter },

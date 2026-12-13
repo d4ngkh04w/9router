@@ -1,6 +1,7 @@
 # Unreleased
 
 ## Features
+- **Proxy Pools**: import a public CA from a local PEM path for an individual HTTP proxy pool, including OpenCode Free and connection tests.
 - **OpenAI Codex**: discover models per active account, keep the CLI version and custom headers in sync across discovery and chat, and use live context limits, effort levels and Responses Lite settings.
 - **CCode**: add API-key connections, OpenAI-compatible chat and streaming, authenticated live model discovery, connection validation and the provider icon.
 - **CCode**: show live 5-hour, weekly and monthly USD usage and reset times in Quota Tracker through the official limits API; display dollar amounts with up to three decimal places.

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { applyPoolCa } from "@/lib/network/proxyCa";
 import {
   deleteProxyPool,
   getProviderConnections,
@@ -83,6 +84,8 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
+    const error = await applyPoolCa(request, body, normalized.updates, existing);
+    if (error) return NextResponse.json({ error }, { status: 400 });
     const updated = await updateProxyPool(id, normalized.updates);
     return NextResponse.json({ proxyPool: updated });
   } catch (error) {

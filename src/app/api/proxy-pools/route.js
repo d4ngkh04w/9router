@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { applyPoolCa } from "@/lib/network/proxyCa";
 import { createProxyPool, getProviderConnections, getProxyPools } from "@/models";
 
 function toBoolean(value) {
@@ -84,6 +85,8 @@ export async function POST(request) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
+    const error = await applyPoolCa(request, body, normalized);
+    if (error) return NextResponse.json({ error }, { status: 400 });
     const proxyPool = await createProxyPool(normalized);
     return NextResponse.json({ proxyPool }, { status: 201 });
   } catch (error) {

@@ -103,6 +103,7 @@ function buildProxyOptions(cfg) {
   return {
     connectionProxyEnabled: cfg.connectionProxyEnabled === true,
     connectionProxyUrl: cfg.connectionProxyUrl || "",
+    connectionProxyCa: cfg.connectionProxyCa,
     connectionNoProxy: cfg.connectionNoProxy || "",
     vercelRelayUrl: cfg.vercelRelayUrl || "",
     strictProxy: false,

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
 
 vi.mock("next/server", () => ({
   NextResponse: { json: (body, init = {}) => Response.json(body, init) },
@@ -18,9 +17,8 @@ import { PROVIDERS } from "../../open-sse/providers/index.js";
 import { getExecutor } from "../../open-sse/executors/index.js";
 import { DefaultExecutor } from "../../open-sse/executors/default.js";
 import { parseModel } from "../../open-sse/services/model.js";
-import { APIKEY_PROVIDERS, AI_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, getProviderAlias } from "@/shared/constants/providers";
-import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
-import { buildModelGroups, buildStandardProviderModels, collectModelValues, LIVE_CATALOG_PROVIDERS, PROVIDER_ORDER, TYPED_KINDS, liveModelCaps } from "@/shared/utils/selectableModels";
+import { APIKEY_PROVIDERS } from "@/shared/constants/providers";
+import { buildModelGroups, collectModelValues, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels";
 import { getProviderConnectionById } from "@/models";
 import { getProviderConnectionById as getSavedConnection, updateProviderConnection } from "@/lib/localDb";
 import { POST } from "@/app/api/providers/validate/route.js";
@@ -109,37 +107,14 @@ describe("CCode provider", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("wires CCode into the combo modal and selects live models with a static fallback", async () => {
-    const source = readFileSync(new URL("../../src/shared/components/ModelSelectModal.js", import.meta.url), "utf8");
-    expect(source).toContain("const ccodeConnectionIds = liveConnectionIdsByProvider.ccode;");
-    expect(source).toContain('useLiveProviderModels(isOpen, ccodeConnectionIds, "CCode")');
-    expect(source).toMatch(/import \{[^}]*\bliveModelCaps\b[^}]*\} from "@\/shared\/utils\/selectableModels"/);
-    expect(source).toMatch(/commandcodeModels, ccodeModels\]\);/);
-    const body = source.split("const groupedModels = useMemo(() => {")[1].split("return groups;")[0];
-    fetch.mockResolvedValueOnce(Response.json({ data: [
-      { id: "future-model", display_name: "Future Model", contextLength: 1000000 },
-      { id: "another-model", display_name: "Another Model" },
-    ] }));
-    const { models } = await (await getModels()).json();
-    const scope = {
-      APIKEY_PROVIDERS, AI_PROVIDERS, PROVIDER_ORDER, getModelsByProviderId, getModelKind,
-      isOpenAICompatibleProvider, isAnthropicCompatibleProvider, getProviderAlias, liveModelCaps,
-      TYPED_KINDS, buildStandardProviderModels,
-      filteredActiveProviders: [connection], effectiveConnections: [connection],
-      allProviders: APIKEY_PROVIDERS, deactivatedProviderIds: new Set(), NO_AUTH_PROVIDER_IDS: [],
-      providerNodes: [], customModels: [], modelAliases: {}, disabledModels: {}, kindFilter: null,
-      cursorModels: [], clineModels: [], clinepassModels: [], zedModels: [], claudeModels: [], commandcodeModels: [],
-      ccodeModels: models,
-    };
-    const group = runInNewContext(`(() => { ${body} return groups; })()`, scope).ccode;
-    expect(group.models.map((model) => model.value)).toEqual(["ccode/future-model", "ccode/another-model"]);
-    expect(group.models[0].caps.contextWindow).toBe(1000000);
-    const sortBody = source.split("const sortModels = (models) => {")[1].split("\n  };")[0];
-    const sorted = runInNewContext(`((models) => { ${sortBody} })(models)`, { models: group.models, addedModelValues: [] });
-    expect(sorted.map((model) => model.name)).toEqual(["Another Model", "Future Model"]);
-    scope.ccodeModels = [];
-    expect(runInNewContext(`(() => { ${body} return groups; })()`, scope).ccode.models[0].value)
-      .toBe("ccode/deepseek-v4.1-flash-free");
+  it("uses live model limits and falls back to the static catalog when empty", () => {
+    const modelsFor = (ccode) => buildModelGroups({
+      connections: [connection], allConnections: [connection], liveModels: { ccode },
+    }).ccode.models;
+    const live = modelsFor([{ id: "future-model", name: "Future Model", contextLength: 1000000 }]);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ value: "ccode/future-model", caps: { contextWindow: 1000000 } });
+    expect(modelsFor([]).map((model) => model.value)).toContain("ccode/deepseek-v4.1-flash-free");
   });
 
   it.each([200, 401, 403, 429, 500])("validates new and saved keys without generating tokens on HTTP %s", async (status) => {

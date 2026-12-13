@@ -22,6 +22,7 @@ function normalizeFormData(data = {}) {
   return {
     name: data.name || "",
     proxyUrl: data.proxyUrl || "",
+    caPath: data.caPath || "",
     noProxy: data.noProxy || "",
     isActive: data.isActive !== false,
     strictProxy: data.strictProxy === true,
@@ -118,6 +119,7 @@ export default function ProxyPoolsPage() {
     const payload = {
       name: formData.name.trim(),
       proxyUrl: formData.proxyUrl.trim(),
+      caPath: formData.caPath.trim(),
       noProxy: formData.noProxy.trim(),
       isActive: formData.isActive === true,
       strictProxy: formData.strictProxy === true,
@@ -1163,6 +1165,16 @@ export default function ProxyPoolsPage() {
             placeholder="localhost,127.0.0.1,.internal"
             hint="Comma-separated hosts/domains to bypass proxy"
           />
+          {(!editingProxyPool?.type || editingProxyPool.type === "http") && (
+            <Input
+              label="CA certificate path (optional)"
+              placeholder="C:\certs\mitmproxy-ca-cert.pem"
+              hint="Absolute path on the server to one public PEM certificate."
+              value={formData.caPath}
+              onChange={(e) => setFormData((prev) => ({ ...prev, caPath: e.target.value }))}
+              spellCheck={false}
+            />
+          )}
 
           <div className="flex flex-col gap-3 rounded-lg border border-border/50 p-3 sm:flex-row sm:items-center sm:justify-between">
             <div>

@@ -77,6 +77,7 @@ async function getCodexConnection(connectionId) {
   const proxyOptions = {
     connectionProxyEnabled: proxyConfig.connectionProxyEnabled === true,
     connectionProxyUrl: proxyConfig.connectionProxyUrl || "",
+    connectionProxyCa: proxyConfig.connectionProxyCa,
     connectionNoProxy: proxyConfig.connectionNoProxy || "",
     vercelRelayUrl: proxyConfig.vercelRelayUrl || "",
     strictProxy: false,
