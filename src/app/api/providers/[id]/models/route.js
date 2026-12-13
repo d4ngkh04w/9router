@@ -224,8 +224,7 @@ const PROVIDER_MODELS_CONFIG = {
   codex: {
     customResolver: (conn, request) => resolveCodexModels(request?.nextUrl?.searchParams.get("allActive") === "1" ? null : conn),
   },
-  antigravity: {
-    // Live per-account catalog. fetchAvailableModels returns an object map
+  antigravity: {    // Live per-account catalog. fetchAvailableModels returns an object map
     // { models: { "<id>": { displayName, maxTokens, ... } } }.
     // Requires the Hub client fingerprint headers, otherwise Google returns 403.
     url: `${ANTIGRAVITY_IDE_BASE_URL}/v1internal:fetchAvailableModels`,

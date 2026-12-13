@@ -1513,5 +1513,15 @@
       "User-Agent": "Bun/1.4.2"
     },
     "format": "openai"
+  },
+  "chatgpt": {
+    "baseUrl": "https://api.openai.com/v1/responses",
+    "format": "openai-responses",
+    "forceStream": true,
+    "headers": {
+      "User-Agent": "9Router"
+    },
+    "clientId": "dynamic_agent_client",
+    "tokenUrl": "https://auth.openai.com/api/accounts/oauth/token"
   }
 }
