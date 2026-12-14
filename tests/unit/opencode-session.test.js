@@ -196,6 +196,12 @@ describe("OpenCode Free Executor Session Resolution", () => {
     expect(headers["x-opencode-session"]).toMatch(OPENCODE_SESSION_RE);
     expect(headers["Authorization"]).toBe("Bearer public");
   });
+  it("preserves temperature on Free models outside the provider-specific rules", () => {
+    const body = { messages: [], temperature: 0.7 };
+    const out = getExecutor("opencode").transformRequest("claude-test-free", body, true, {});
+    expect(out.temperature).toBe(0.7);
+  });
+
   it("handles null or undefined body gracefully in transformRequest", () => {
     const executor = getExecutor("opencode");
     expect(() => executor.transformRequest("muse-spark-1.3-contributor-free", null, false, {})).not.toThrow();

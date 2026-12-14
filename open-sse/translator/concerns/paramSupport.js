@@ -61,8 +61,9 @@ const STRIP_RULES = [
   // against /inference/go/openai/v1/chat/completions with one key: 12/12 structured calls 400,
   // 4/4 identical calls without the field 200.
   { provider: "opencode-go", match: /^deepseek/i, drop: ["response_format"] },
-  // The OpenCode Go upstream rejects stop sequences for Muse Ember 1.1 Free.
-  { provider: "opencode-go", match: /^muse-ember-1\.1-free(?:\([^()]+\))?$/i, drop: ["stop"] },
+  ...["opencode", "opencode-go"].map(provider => ({
+    provider, match: /^muse-ember-1\.1-free(?:\([^()]+\))?$/i, drop: ["stop"],
+  })),
   // Current OpenAI models (gpt-5.x / gpt-6.x) reject `max_tokens` with HTTP 400
   // ("Use 'max_completion_tokens' instead"). Clients send `max_tokens`, so rename it.
   { provider: "openai", renameParams: { max_tokens: "max_completion_tokens" } },
@@ -97,9 +98,10 @@ const coerceSchemaNumbers = (node) => {
 };
 
 // Remove unsupported params from body in place; returns body.
-export function stripUnsupportedParams(provider, model, body) {
+export function stripUnsupportedParams(provider, model, body, { providerOnly = false } = {}) {
   if (!model || !body || typeof body !== "object") return body;
   for (const rule of STRIP_RULES) {
+    if (providerOnly && !rule.provider) continue;
     if (rule.provider && rule.provider !== provider) continue;
     if (!matches(rule, model)) continue;
     // Rename params (keeps an explicit target value if the client already sent one).

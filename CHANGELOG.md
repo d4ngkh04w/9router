@@ -6,6 +6,9 @@
 - **CCode**: add API-key connections, OpenAI-compatible chat and streaming, authenticated live model discovery, connection validation and the provider icon.
 - **CCode**: show live 5-hour, weekly and monthly USD usage and reset times in Quota Tracker through the official limits API; display dollar amounts with up to three decimal places.
 
+## Fixes
+- **OpenCode Free**: omit `stop` for `oc/muse-ember-1.1-free` and its thinking variants, matching OpenCode Go.
+
 # v0.6.2 (2026-12-13)
 
 ## Features

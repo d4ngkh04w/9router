@@ -69,7 +69,7 @@ export default function DashboardLayout({ children }) {
   }, [sidebarOpen]);
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-bg lg-stage lg-app-shell">
+    <div className="flex h-dvh w-full overflow-clip bg-bg lg-stage lg-app-shell">
       <div className="lg-ambient" aria-hidden="true">
         <span className="lg-blob lg-blob-1" />
         <span className="lg-blob lg-blob-2" />

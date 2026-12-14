@@ -167,6 +167,9 @@ describe("chatCore provider session forwarding", () => {
 
 describe("upstream stop sequences", () => {
   it.each([
+    ["opencode", "muse-ember-1.1-free", true],
+    ["opencode", "muse-ember-1.1-free(high)", true],
+    ["opencode", "big-pickle", false],
     ["opencode-go", "muse-ember-1.1-free", true],
     ["opencode-go", "muse-ember-1.1-free(high)", true],
     ["opencode-go", "glm-5.2", false],
@@ -201,7 +204,8 @@ describe("upstream stop sequences", () => {
     const [url, request] = fetchMock.mock.calls[0];
     if (provider === "opencode-go") expect(url).toBe(TRANSPORTS[0].baseUrl);
     const sent = JSON.parse(request.body);
-    expect(sent.messages).toEqual([{ role: "user", content: "say hello" }]);
+    const messages = provider === "opencode" ? sent.messages.filter(m => m.role !== "system") : sent.messages;
+    expect(messages).toEqual([{ role: "user", content: "say hello" }]);
     if (rejectsStop) expect(sent).not.toHaveProperty("stop");
     else expect(sent.stop).toEqual(stop);
   });
