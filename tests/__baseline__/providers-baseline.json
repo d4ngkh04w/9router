@@ -342,24 +342,25 @@
     "messagesUrl": "https://api.githubcopilot.com/v1/messages",
     "headers": {
       "copilot-integration-id": "vscode-chat",
-      "editor-version": "vscode/1.110.0",
-      "editor-plugin-version": "copilot-chat/0.38.0",
-      "user-agent": "GitHubCopilotChat/0.38.0",
+      "editor-version": "vscode/1.150.0",
+      "editor-plugin-version": "copilot-chat/0.78.0",
+      "user-agent": "GitHubCopilotChat/0.78.0",
+      "x-github-api-version": "2026-08-01",
       "openai-intent": "conversation-panel",
-      "x-github-api-version": "2025-04-01",
       "x-vscode-user-agent-library-version": "electron-fetch",
       "X-Initiator": "user",
       "Accept": "application/json",
       "Content-Type": "application/json"
     },
     "copilot": {
-      "vscodeVersion": "1.110.0",
-      "chatVersion": "0.38.0",
-      "userAgent": "GitHubCopilotChat/0.38.0",
-      "apiVersion": "2025-04-01"
+      "vscodeVersion": "1.150.0",
+      "chatVersion": "0.78.0",
+      "userAgent": "GitHubCopilotChat/0.78.0",
+      "apiVersion": "2026-08-01"
     },
     "usage": {
-      "url": "https://api.github.com/copilot_internal/user"
+      "url": "https://api.github.com/copilot_internal/user",
+      "apiVersion": "2025-04-01"
     },
     "format": "openai",
     "clientId": "Iv1.b507a08c87ecfe98",

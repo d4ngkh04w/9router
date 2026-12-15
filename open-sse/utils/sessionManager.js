@@ -216,7 +216,8 @@ export function resolveSessionIdentity({ headers, body, connectionId, workspaceI
     if (fromAssistant) return { sessionId: fromAssistant, ephemeral: false };
     const ws = normalizeSessionId(workspaceId);
     if (ws) return { sessionId: ws, ephemeral: false };
-    if (scope === "kiro") return { sessionId: generateBinaryStyleId(), ephemeral: true };
+    // A connection-wide fallback would share a Copilot Auto pick across unrelated chats.
+    if (scope === "kiro" || scope === "github") return { sessionId: generateBinaryStyleId(), ephemeral: true };
     return { sessionId: deriveSessionId(connectionId), ephemeral: false };
 }
 

@@ -1,5 +1,7 @@
 import { BaseExecutor } from "./base.js";
-import { PROVIDERS } from "../config/providers.js";
+import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
+import { COPILOT_AUTO_MODEL } from "../providers/registry/github.js";
+import { copilotToken, hasCopilotImage, selectCopilotRoute } from "../services/copilotModels.js";
 import { OAUTH_ENDPOINTS, GITHUB_COPILOT } from "../config/appConstants.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { openaiToOpenAIResponsesRequest } from "../translator/request/openai-responses.js";
@@ -17,6 +19,7 @@ export class GithubExecutor extends BaseExecutor {
   constructor() {
     super("github", PROVIDERS.github);
     this.knownCodexModels = new Set();
+    this.autoRoutes = new Map();
   }
 
   // Claude models get routed to Copilot's Anthropic-native /v1/messages shim (see
@@ -34,19 +37,12 @@ export class GithubExecutor extends BaseExecutor {
   }
 
   buildHeaders(credentials, stream = true) {
-    const token = credentials.copilotToken || credentials.accessToken;
     return {
-      "Authorization": `Bearer ${token}`,
-      "Content-Type": "application/json",
-      "copilot-integration-id": "vscode-chat",
-      "editor-version": `vscode/${GITHUB_COPILOT.VSCODE_VERSION}`,
-      "editor-plugin-version": `copilot-chat/${GITHUB_COPILOT.COPILOT_CHAT_VERSION}`,
-      "user-agent": GITHUB_COPILOT.USER_AGENT,
-      "openai-intent": "conversation-panel",
-      "x-github-api-version": GITHUB_COPILOT.API_VERSION,
+      ...this.config.headers,
+      "Authorization": `Bearer ${copilotToken(credentials)}`,
+      ...(credentials.copilotVision && { "Copilot-Vision-Request": "true" }),
+      ...(credentials.copilotSessionToken && { "Copilot-Session-Token": credentials.copilotSessionToken }),
       "x-request-id": crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      "x-vscode-user-agent-library-version": "electron-fetch",
-      "X-Initiator": "user",
       // Harmless no-op on /chat/completions and /responses; required by /v1/messages.
       "anthropic-version": ANTHROPIC_API_VERSION,
       "Accept": stream ? "text/event-stream" : "application/json"
@@ -121,21 +117,58 @@ export class GithubExecutor extends BaseExecutor {
   }
 
   async execute(options) {
+    if (options.model !== COPILOT_AUTO_MODEL.id) return this.executeModel(options);
+
+    const { credentials, providerSessionId } = options;
+    const token = copilotToken(credentials);
+    const key = providerSessionId && crypto.createHash("sha256").update(`${token}\0${providerSessionId}`).digest("hex");
+    let route = this.autoRoutes.get(key);
+    if (!route || route.until <= Date.now()) {
+      route = await selectCopilotRoute(token, options);
+      if (route.response) return route;
+      for (const [id, entry] of this.autoRoutes) if (entry.until <= Date.now()) this.autoRoutes.delete(id);
+      if (key) {
+        if (this.autoRoutes.size >= 1000) this.autoRoutes.delete(this.autoRoutes.keys().next().value);
+        this.autoRoutes.set(key, route);
+      }
+    }
+
+    const model = route.model.id;
+    const result = await this.executeModel({
+      ...options,
+      model,
+      body: { ...options.body, model },
+      credentials: {
+        ...credentials,
+        copilotSessionToken: route.token,
+        copilotVision: options.body.messages?.some(m => hasCopilotImage(m?.content)),
+      },
+    }, route.model.supported_endpoints);
+    if ([HTTP_STATUS.UNAUTHORIZED, HTTP_STATUS.FORBIDDEN].includes(result.response.status)) this.autoRoutes.delete(key);
+    // Request details are persisted; the session token belongs only on the wire.
+    const headers = { ...result.headers };
+    delete headers["Copilot-Session-Token"];
+    return { ...result, headers };
+  }
+
+  async executeModel(options, endpoints) {
     const { model, log } = options;
+    const advertised = Array.isArray(endpoints) && endpoints.length > 0;
 
     // Claude models: route to Copilot's Anthropic-native /v1/messages shim — the only
     // Copilot endpoint that surfaces prompt-cache token counts for Claude. Detected by
     // model NAME (not a registry field): Copilot's live model catalog regularly exposes
     // claude-* variants the static registry hasn't caught up with yet (see registry/github.js).
-    if (this.isClaudeModel(model)) {
+    if (advertised ? endpoints.includes("/v1/messages") : this.isClaudeModel(model)) {
       log?.debug("GITHUB", `Using /v1/messages route for ${model}`);
       return this.executeWithMessagesEndpoint(options);
     }
 
     // Only use /responses for models that are explicitly known to need it (e.g. gpt codex models)
     // and that the /responses endpoint actually serves (excludes Gemini/Claude, see #1062).
-    if (this.knownCodexModels.has(model) && this.supportsResponsesEndpoint(model)) {
-      log?.debug("GITHUB", `Using cached /responses route for ${model}`);
+    const useResponses = advertised ? endpoints.includes("/responses") : this.knownCodexModels.has(model);
+    if (useResponses && this.supportsResponsesEndpoint(model)) {
+      log?.debug("GITHUB", `Using /responses route for ${model}`);
       return this.executeWithResponsesEndpoint(options);
     }
 
@@ -349,7 +382,7 @@ export class GithubExecutor extends BaseExecutor {
           "Editor-Version": `vscode/${GITHUB_COPILOT.VSCODE_VERSION}`,
           "Editor-Plugin-Version": `copilot-chat/${GITHUB_COPILOT.COPILOT_CHAT_VERSION}`,
           "Accept": "application/json",
-          "x-github-api-version": GITHUB_COPILOT.API_VERSION
+          "x-github-api-version": PROVIDER_OAUTH.github.apiVersion
         }
       }, proxyOptions);
       if (!response.ok) {

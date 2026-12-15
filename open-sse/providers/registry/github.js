@@ -1,3 +1,18 @@
+// Keep the editor and bundled extension paired (microsoft/vscode, extensions/copilot/package.json).
+const vscodeVersion = "1.150.0";
+const chatVersion = "0.78.0";
+const userAgent = `GitHubCopilotChat/${chatVersion}`;
+const apiVersion = "2026-08-01";
+
+export const COPILOT_AUTO_MODEL = { id: "auto", name: "Auto" };
+export const COPILOT_CLIENT_HEADERS = {
+  "copilot-integration-id": "vscode-chat",
+  "editor-version": `vscode/${vscodeVersion}`,
+  "editor-plugin-version": `copilot-chat/${chatVersion}`,
+  "user-agent": userAgent,
+  "x-github-api-version": apiVersion,
+};
+
 export default {
   id: "github",
   priority: 40,
@@ -20,25 +35,17 @@ export default {
     responsesUrl: "https://api.githubcopilot.com/responses",
     messagesUrl: "https://api.githubcopilot.com/v1/messages",
     headers: {
-      "copilot-integration-id": "vscode-chat",
-      "editor-version": "vscode/1.110.0",
-      "editor-plugin-version": "copilot-chat/0.38.0",
-      "user-agent": "GitHubCopilotChat/0.38.0",
+      ...COPILOT_CLIENT_HEADERS,
       "openai-intent": "conversation-panel",
-      "x-github-api-version": "2025-04-01",
       "x-vscode-user-agent-library-version": "electron-fetch",
       "X-Initiator": "user",
       Accept: "application/json",
       "Content-Type": "application/json",
     },
-    copilot: {
-      vscodeVersion: "1.110.0",
-      chatVersion: "0.38.0",
-      userAgent: "GitHubCopilotChat/0.38.0",
-      apiVersion: "2025-04-01",
-    },
+    copilot: { vscodeVersion, chatVersion, userAgent, apiVersion },
     usage: {
       url: "https://api.github.com/copilot_internal/user",
+      apiVersion: "2025-04-01",
     },
   },
   models: [
@@ -47,6 +54,7 @@ export default {
     // authoritative; internal aliases and utility-only models are not seeded here.
     // https://docs.github.com/en/copilot/reference/ai-models/supported-models
     { id: "gpt-5-mini", name: "GPT-5 Mini" },
+    COPILOT_AUTO_MODEL,
     { id: "gpt-5.3-codex", name: "GPT-5.3 Codex" },
     { id: "gpt-5.4", name: "GPT-5.4" },
     { id: "gpt-5.4-mini", name: "GPT-5.4 Mini" },
@@ -93,11 +101,11 @@ export default {
     tokenUrl: "https://github.com/login/oauth/access_token",
     userInfoUrl: "https://api.github.com/user",
     scopes: "read:user",
-    apiVersion: "2022-11-28",
+    apiVersion: "2026-03-10",
     copilotTokenUrl: "https://api.github.com/copilot_internal/v2/token",
-    userAgent: "GitHubCopilotChat/0.26.7",
-    editorVersion: "vscode/1.85.0",
-    editorPluginVersion: "copilot-chat/0.26.7",
+    userAgent,
+    editorVersion: COPILOT_CLIENT_HEADERS["editor-version"],
+    editorPluginVersion: COPILOT_CLIENT_HEADERS["editor-plugin-version"],
   },
   features: {
     usage: true,

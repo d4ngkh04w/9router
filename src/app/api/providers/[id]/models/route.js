@@ -7,6 +7,8 @@ import { resolveOllamaLocalHost, PROVIDERS } from "open-sse/config/providers.js"
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { ANTIGRAVITY_IDE_BASE_URL, ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION } from "open-sse/providers/shared.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
+import { COPILOT_MODELS_URL, copilotChatModels } from "open-sse/services/copilotModels.js";
+import { COPILOT_CLIENT_HEADERS } from "open-sse/providers/registry/github.js";
 import { resolveKimchiModels } from "open-sse/services/kimchiModels.js";
 import { resolveQoderModels } from "open-sse/services/qoderModels.js";
 import { resolveGrokCliModels } from "open-sse/services/grokCliModels.js";
@@ -250,31 +252,20 @@ const PROVIDER_MODELS_CONFIG = {
       }))
   },
   github: {
-    url: "https://api.githubcopilot.com/models",
+    url: COPILOT_MODELS_URL,
     method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      "Copilot-Integration-Id": "vscode-chat",
-      "editor-version": "vscode/1.107.1",
-      "editor-plugin-version": "copilot-chat/0.26.7",
-      "user-agent": "GitHubCopilotChat/0.26.7"
-    },
+    headers: COPILOT_CLIENT_HEADERS,
     authHeader: "Authorization",
     authPrefix: "Bearer ",
-    parseResponse: (data) => {
-      if (!data?.data) return [];
-      // Filter out embeddings, non-chat models, and disabled models
-      return data.data
-        .filter(m => m.capabilities?.type === "chat")
-        .filter(m => m.policy?.state !== "disabled") // Only return explicitly enabled models
-        .map(m => ({
-          id: m.id,
-          name: m.name || m.id,
-          version: m.version,
-          capabilities: m.capabilities,
-          isDefault: m.model_picker_enabled === true
-        }));
-    }
+    parseResponse: (data) => copilotChatModels(data?.data).map(m => ({
+      id: m.id,
+      name: m.name || m.id,
+      contextLength: m.contextLength,
+      maxOutputTokens: m.maxOutputTokens,
+      version: m.version,
+      capabilities: m.capabilities,
+      isDefault: m.model_picker_enabled === true
+    })),
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
   openrouter: createOpenAIModelsConfig("https://openrouter.ai/api/v1/models"),

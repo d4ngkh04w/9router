@@ -315,6 +315,7 @@ export const PROVIDER_CAPABILITIES = {
   // is not supported for this model (live probe). Limits are stated because this override
   // short-circuits the catalog overlay; they match the synced catalog's github entry.
   "github": {
+    "auto": { vision: true, tools: true },
     "claude-haiku-5.5": { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000 },
   },
   // OpenCode Free (oc) — the free lane's MiMo route is OpenRouter-backed and takes

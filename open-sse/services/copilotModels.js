@@ -11,69 +11,72 @@
  */
 
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
-import { GITHUB_COPILOT } from "../config/appConstants.js";
+import { COPILOT_AUTO_MODEL, COPILOT_CLIENT_HEADERS } from "../providers/registry/github.js";
+import { getCapabilitiesForModel } from "../providers/capabilities.js";
+import { OPENAI_BLOCK, ROLE } from "../translator/schema/index.js";
 import { refreshCopilotToken } from "./tokenRefresh.js";
 
-const MODELS_URL = "https://api.githubcopilot.com/models";
+export const COPILOT_MODELS_URL = "https://api.githubcopilot.com/models";
 const FETCH_TIMEOUT_MS = 10_000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes per credential
+const AUTO_URL = "https://api.githubcopilot.com/auto";
+const AUTO_REFRESH_MS = 5 * 60_000;
 
-/** @type {Map<string, { expiresAt: number, models: any[] }>} */
 const catalogCache = new Map();
 
-function cacheKey(credentials) {
-  return credentials?.providerSpecificData?.copilotToken
-    || credentials?.accessToken
-    || "copilot-anonymous";
+export function copilotToken(credentials) {
+  return credentials?.copilotToken || credentials?.providerSpecificData?.copilotToken || credentials?.accessToken;
 }
 
-function buildHeaders(token) {
-  return {
-    "Authorization": `Bearer ${token}`,
-    "Content-Type": "application/json",
-    "Copilot-Integration-Id": "vscode-chat",
-    "editor-version": `vscode/${GITHUB_COPILOT.VSCODE_VERSION}`,
-    "editor-plugin-version": `copilot-chat/${GITHUB_COPILOT.COPILOT_CHAT_VERSION}`,
-    "user-agent": GITHUB_COPILOT.USER_AGENT,
-    "x-github-api-version": GITHUB_COPILOT.API_VERSION,
-  };
-}
+async function loadCopilotCatalog(token, { signal, proxyOptions, forceRefresh } = {}) {
+  const now = Date.now();
+  const cached = catalogCache.get(token);
+  if (!forceRefresh && cached?.expiresAt > now) return cached.models;
 
-async function fetchCatalogRaw(token, signal) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    const response = await proxyAwareFetch(MODELS_URL, {
-      method: "GET",
-      headers: buildHeaders(token),
-      cache: "no-store",
-      signal: signal || controller.signal,
-    });
-    if (!response.ok) {
-      const err = new Error(`Copilot /models returned ${response.status}`);
-      err.status = response.status;
-      throw err;
-    }
-    const data = await response.json();
-    return Array.isArray(data?.data) ? data.data : [];
-  } finally {
-    clearTimeout(timeoutId);
+  const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  const response = await proxyAwareFetch(COPILOT_MODELS_URL, {
+    method: "GET",
+    headers: { ...COPILOT_CLIENT_HEADERS, Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }, proxyOptions);
+  if (!response.ok) {
+    const err = new Error(`Copilot /models returned ${response.status}`);
+    err.status = response.status;
+    err.response = response;
+    throw err;
   }
+  const data = await response.json();
+  const models = copilotChatModels(data?.data);
+  for (const [key, entry] of catalogCache) if (entry.expiresAt <= now) catalogCache.delete(key);
+  if (models.length) catalogCache.set(token, { expiresAt: now + CACHE_TTL_MS, models });
+  return models;
 }
 
-// Keep only chat models the account is allowed to use. The static registry
-// surfaced disabled/embedding entries inconsistently; here we trust upstream.
-function expandCatalog(raw) {
+// Auto is a virtual model. Some accounts advertise only its pool, not an Auto row.
+export function copilotChatModels(raw) {
+  if (!Array.isArray(raw)) return [];
   const seen = new Set();
   const models = [];
   for (const m of raw) {
-    if (!m || typeof m !== "object") continue;
-    if (m.capabilities?.type !== "chat") continue;
+    if (typeof m?.id !== "string" || !m.id || seen.has(m.id)) continue;
+    const caps = m.capabilities;
+    if (caps?.type ? caps.type !== "chat" : typeof caps?.supports?.tool_calls !== "boolean") continue;
     if (m.policy && m.policy.state !== "enabled") continue;
-    const id = m.id;
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    models.push({ id, name: m.name || id });
+    seen.add(m.id);
+    models.push(m);
+  }
+  const pool = models.filter(m => m.auto === true || typeof m.billing?.auto_discount === "number");
+  if (pool.length && !raw.some(m => m?.id === COPILOT_AUTO_MODEL.id)) {
+    // Any pool member can serve the next session, so advertise the smallest known limits.
+    const limits = pool.map(m => m.capabilities.limits);
+    const contexts = limits.map(l => l?.max_context_window_tokens ?? l?.max_prompt_tokens).filter(Number.isFinite);
+    const outputs = limits.map(l => l?.max_output_tokens).filter(Number.isFinite);
+    models.push({
+      ...COPILOT_AUTO_MODEL,
+      ...(contexts.length && { contextLength: Math.min(...contexts) }),
+      ...(outputs.length && { maxOutputTokens: Math.min(...outputs) }),
+    });
   }
   return models;
 }
@@ -92,24 +95,15 @@ function expandCatalog(raw) {
  * @returns {Promise<{ models: object[] } | null>}
  */
 export async function resolveCopilotModels(credentials, options = {}) {
-  const token = credentials?.providerSpecificData?.copilotToken || credentials?.accessToken;
+  const token = copilotToken(credentials);
   if (!token) {
     options.log?.debug?.("COPILOT_MODELS", "No copilotToken/accessToken; skipping live fetch");
     return null;
   }
 
-  const key = cacheKey(credentials);
-  const now = Date.now();
-  if (!options.forceRefresh) {
-    const cached = catalogCache.get(key);
-    if (cached && cached.expiresAt > now) {
-      return { models: cached.models };
-    }
-  }
-
-  let raw;
+  let chat;
   try {
-    raw = await fetchCatalogRaw(token, options.signal);
+    chat = await loadCopilotCatalog(token, options);
   } catch (err) {
     // A 401/403 means the Copilot token is stale — refresh from the GitHub
     // access token and retry once.
@@ -128,7 +122,7 @@ export async function resolveCopilotModels(credentials, options = {}) {
           }
         }
         try {
-          raw = await fetchCatalogRaw(refreshed.token, options.signal);
+          chat = await loadCopilotCatalog(refreshed.token, options);
         } catch (err2) {
           options.log?.warn?.("COPILOT_MODELS", `Retry after refresh failed: ${err2?.message || err2}`);
           return null;
@@ -143,13 +137,75 @@ export async function resolveCopilotModels(credentials, options = {}) {
     }
   }
 
-  const models = expandCatalog(raw);
-  if (!models.length) return null;
-
-  catalogCache.set(key, { expiresAt: now + CACHE_TTL_MS, models });
+  if (!chat.length) return null;
+  const models = chat.map(m => {
+    const model = { id: m.id, name: m.name || m.id };
+    if (m.id === COPILOT_AUTO_MODEL.id) {
+      model.capabilities = getCapabilitiesForModel("github", m.id);
+      if (m.contextLength) model.capabilities.contextWindow = m.contextLength;
+      if (m.maxOutputTokens) model.capabilities.maxOutput = m.maxOutputTokens;
+    }
+    return model;
+  });
   return { models };
 }
 
 export function clearCopilotModelCache() {
   catalogCache.clear();
+}
+
+export function hasCopilotImage(content) {
+  return Array.isArray(content) && content.some(p => p?.type === OPENAI_BLOCK.IMAGE_URL || p?.type === OPENAI_BLOCK.IMAGE);
+}
+
+function autoPrompt(messages) {
+  const content = messages?.findLast(m => m?.role === ROLE.USER)?.content;
+  if (!Array.isArray(content)) return { prompt: typeof content === "string" ? content : "" };
+  const prompt = content.filter(p => p?.type === OPENAI_BLOCK.TEXT).map(p => p.text).join("\n");
+  return hasCopilotImage(content) ? { prompt, has_image: true } : { prompt };
+}
+
+export async function selectCopilotRoute(token, { body, signal, proxyOptions, log }) {
+  let catalog;
+  try {
+    catalog = await loadCopilotCatalog(token, { signal, proxyOptions });
+  } catch (err) {
+    if (err.response) return { response: err.response, url: COPILOT_MODELS_URL };
+    throw err;
+  }
+  if (!catalog.some(m => m.id === COPILOT_AUTO_MODEL.id)) {
+    throw new Error("Copilot Auto is not available for this account");
+  }
+  const candidates = catalog.filter(m => m.id !== COPILOT_AUTO_MODEL.id);
+  const timeout = AbortSignal.timeout(5000);
+  let response, pick;
+  try {
+    response = await proxyAwareFetch(AUTO_URL, {
+      method: "POST",
+      headers: { ...COPILOT_CLIENT_HEADERS, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(autoPrompt(body.messages)),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    }, proxyOptions);
+    // Preserve auth, quota and policy errors for the normal account/refresh loop.
+    if (!response.ok && response.status < 500) return { response, url: AUTO_URL };
+    if (response.ok) pick = await response.json();
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
+
+  const selected = candidates.find(m => m.id === pick?.selected_model?.id);
+  const expiresAt = pick?.expires_at * 1000;
+  if (selected && typeof pick.session_token === "string" && pick.session_token &&
+      Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+    return { model: selected, token: pick.session_token, until: expiresAt - AUTO_REFRESH_MS };
+  }
+
+  // Auto-only models require a router-issued token; never send them directly.
+  const fallback = candidates.find(m => m.is_chat_fallback) || candidates.find(m => m.billing?.auto_discount > 0);
+  if (!fallback) {
+    if (response && !response.ok) return { response, url: AUTO_URL };
+    throw new Error("Copilot Auto could not select an available model");
+  }
+  log?.warn?.("GITHUB", `Copilot Auto unavailable; using ${fallback.id}`);
+  return { model: fallback, until: Date.now() + AUTO_REFRESH_MS };
 }
