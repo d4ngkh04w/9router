@@ -19,7 +19,7 @@ vi.mock("@/lib/usageDb.js", () => ({
   trackPendingRequest: vi.fn()
 }));
 
-import { saveRequestDetail, isRequestDetailEnabled } from "@/lib/usageDb.js";
+import { saveRequestDetail, isRequestDetailEnabled, trackPendingRequest } from "@/lib/usageDb.js";
 import { extractRequestConfig, captureResponseBody } from "../../open-sse/handlers/chatCore/requestDetail.js";
 import { handleNonStreamingResponse } from "../../open-sse/handlers/chatCore/nonStreamingHandler.js";
 import { handleForcedSSEToJson } from "../../open-sse/handlers/chatCore/sseToJsonHandler.js";
@@ -58,6 +58,21 @@ function context(raw, contentType = "application/json") {
 }
 
 describe("request detail capture", () => {
+  it.each([
+    ["JSON", handleNonStreamingResponse, "application/json", JSON.stringify(completion)],
+    ["forced SSE", handleForcedSSEToJson, "text/event-stream", sse([{ choices: [{ delta: { content: "answer" }, finish_reason: "stop" }] }])],
+  ])("keeps %s requests pending until the captured response is consumed", async (_name, handleResponse, contentType, raw) => {
+    let source;
+    const ctx = context(new ReadableStream({ start(controller) { source = controller; } }), contentType);
+    const pending = handleResponse(ctx);
+    expect(ctx.trackDone).not.toHaveBeenCalled();
+    source.enqueue(new TextEncoder().encode(raw));
+    source.close();
+    expect((await pending).success).toBe(true);
+    expect(ctx.trackDone).toHaveBeenCalledOnce();
+    expect(saveRequestDetail).toHaveBeenCalledOnce();
+  });
+
   it("snapshots every original client field without sharing mutable request data", () => {
     const original = { endpoint: "/v1/messages", headers: { authorization: "Bearer test" }, body: { system: "original system", input: [{ content: "original" }], extra: "test-secret", stream: false } };
     const expected = structuredClone(original);
@@ -225,6 +240,8 @@ describe("full request details through chatCore", () => {
   });
 
   it("retains all upstream error details and the exact final error body", async () => {
+    const finish = vi.fn();
+    trackPendingRequest.mockReturnValueOnce({ finish });
     const raw = JSON.stringify({ error: { message: "quota exceeded", token: "test-upstream-token" }, diagnostics: { secret: "test-diagnostic" } });
     upstream.execute.mockResolvedValue({
       response: new Response(raw, { status: 429, headers: { "set-cookie": "test-error-cookie" } }),
@@ -236,6 +253,27 @@ describe("full request details through chatCore", () => {
     expect(detail.providerResponse).toMatchObject({ status: 429, body: raw, headers: { "set-cookie": "test-error-cookie" } });
     expect(detail.providerRequest.url).toContain("key=test-query-key");
     expect(detail.response).toEqual(await result.response.json());
+    expect(finish).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("finishes streaming activity while preserving complete provider and client payloads", async () => {
+    const finish = vi.fn();
+    trackPendingRequest.mockReturnValueOnce({ finish, touch: vi.fn() });
+    const raw = sse([{ choices: [{ delta: { content: "streamed answer" }, finish_reason: "stop" }] }]);
+    upstream.execute.mockResolvedValue({
+      response: new Response(raw, { headers: { "content-type": "text/event-stream" } }),
+      url: "https://example.invalid/chat", headers: {}, transformedBody: { stream: true },
+    });
+    const opts = options();
+    opts.body.stream = true;
+    const result = await handleChatCore(opts);
+    const clientBody = await result.response.text();
+    const detail = saveRequestDetail.mock.calls.at(-1)[0];
+    expect(result.success).toBe(true);
+    expect(clientBody).toContain("streamed answer");
+    expect(finish).toHaveBeenCalled();
+    expect(detail.providerResponse.body).toBe(raw);
+    expect(detail.response.body).toBe(clientBody);
   });
 
   it("records the final error on executor/network failures", async () => {
