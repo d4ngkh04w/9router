@@ -6,6 +6,7 @@ import { getProviderModels, getModelUpstreamId } from "open-sse/config/providerM
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { withCodexReviewModels } from "open-sse/providers/models/helpers.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { CODEX_PERSISTENT } from "open-sse/providers/registry/codex.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { checkAndRefreshToken } from "./tokenRefresh.js";
 
@@ -14,8 +15,8 @@ const RETRY = 60 * 1000;
 const cache = new Map();
 const registry = getProviderModels("cx");
 const serviceModels = registry.filter(m => m.kind && m.kind !== "llm");
-// Delegation and persistence modes aren't fixed reasoning efforts.
-const fixedEfforts = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+// Delegation modes aren't fixed reasoning efforts.
+const fixedEfforts = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", CODEX_PERSISTENT.level]);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 
 function normalize(index, metadata, version) {
@@ -82,12 +83,12 @@ async function fetchAccount(conn, client) {
   } catch { return null; }
 }
 
-async function accountCatalog(conn, client) {
+async function accountCatalog(conn, client, forceRefresh) {
   const identity = codexAccountId(conn.providerSpecificData) || conn.accessToken;
   const key = createHash("sha256").update(JSON.stringify([conn.id, identity, client])).digest("hex");
   const previous = cache.get(key);
   if (previous?.pending) return previous.pending;
-  if (previous?.expiresAt > Date.now()) return previous;
+  if (!forceRefresh && previous?.expiresAt > Date.now()) return previous;
   const pending = (async () => {
     const [live, metadata] = await Promise.all([fetchAccount(conn, client), getCodexPublicModels()]);
     if (!live && previous?.advertised) return { ...previous, expiresAt: Date.now() + RETRY };
@@ -107,13 +108,13 @@ async function accountCatalog(conn, client) {
 }
 
 // Keep the union for pickers separate from each connection's actual inventory.
-export async function getCodexCatalog(connections) {
+export async function getCodexCatalog(connections, forceRefresh = false) {
   const active = (connections ?? await getProviderConnections({ provider: "codex", isActive: true }))
     .filter(c => c.provider === "codex" && c.isActive !== false && c.accessToken);
   if (!active.length) return null;
   const settings = await getSettings();
   const headers = await codexClientHeaders(settings.providerOverrides?.codex?.headers);
-  const catalogs = await Promise.all(active.map(conn => accountCatalog(conn, headers)));
+  const catalogs = await Promise.all(active.map(conn => accountCatalog(conn, headers, forceRefresh)));
   const accounts = new Map();
   const models = new Map();
   for (const [i, catalog] of catalogs.entries()) {
@@ -132,8 +133,8 @@ export async function getCodexCatalog(connections) {
   return { accounts, models, headers };
 }
 
-export async function resolveCodexModels(conn) {
-  const catalog = await getCodexCatalog(conn ? [conn] : undefined);
+export async function resolveCodexModels(conn, forceRefresh = false) {
+  const catalog = await getCodexCatalog(conn ? [conn] : undefined, forceRefresh);
   return { models: catalog ? [...catalog.models.values()] : registry };
 }
 

@@ -13,6 +13,12 @@ vi.mock("@/lib/localDb", () => ({
   getCombos: async () => [], getCustomModels: async () => [], getModelAliases: async () => ({}),
 }));
 vi.mock("@/models", () => ({ getProviderConnectionById: async () => connection }));
+vi.mock("@/lib/modelCatalog/sync", () => ({
+  getProviderCatalog: async () => {
+    const { discoverConnectionModels } = await import("@/lib/modelCatalog/discovery");
+    return discoverConnectionModels(connection);
+  },
+}));
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
 
 const connection = { id: "gh1", provider: "github", isActive: true, providerSpecificData: { copilotToken: "account-a" } };
@@ -51,6 +57,7 @@ describe("GitHub Copilot Auto", () => {
     const fetch = vi.fn(async () => Response.json({ data: pool }));
     vi.stubGlobal("fetch", fetch);
     try {
+      proxyAwareFetch.mockResolvedValueOnce(Response.json({ data: pool }));
       const dashboard = await GET(null, { params: { id: connection.id } });
       const { models } = await dashboard.json();
       expect(models.find(m => m.id === "auto")).toMatchObject({ contextLength: 128000, maxOutputTokens: 16000, isVL: true });

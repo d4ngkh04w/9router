@@ -32,18 +32,19 @@ import { codexClientHeaders } from "open-sse/config/codexClient.js";
 import { getModelUpstreamId, getModelQuotaFamily } from "open-sse/config/providerModels.js";
 import { getCodexCatalog, resolveCodexModels } from "@/sse/services/codexModels.js";
 import { buildModelsList } from "@/app/api/v1/models/route.js";
-import { GET as dashboard } from "@/app/api/providers/[id]/models/route.js";
+import { GET as dashboard, POST as refreshDashboard } from "@/app/api/providers/[id]/models/route.js";
+import { discoverConnectionModels } from "@/lib/modelCatalog/discovery.js";
 import { GET as readHeaders, PUT as saveHeaders } from "@/app/api/providers/[id]/overrides/route.js";
 import { GET as picker } from "@/app/api/models/route.js";
 import { handleChat } from "@/sse/handlers/chat.js";
 
 const slug = "gpt-6.3-astra";
-const levels = ["low", "medium", "high", "xhigh", "max"];
+const levels = ["low", "medium", "high", "xhigh", "max", "persistent"];
 const astra = {
   slug, display_name: "GPT 6.3 Astra", minimal_client_version: "0.177.0", visibility: "list",
   use_responses_lite: true, context_window: 272000, max_context_window: 872000,
   input_modalities: ["text", "image", "audio"], default_reasoning_level: "low",
-  supported_reasoning_levels: [...levels, "ultra", "persistent"].map(effort => ({ effort })),
+  supported_reasoning_levels: [...levels, "ultra"].map(effort => ({ effort })),
 };
 const conn = id => ({ id, provider: "codex", accessToken: `test-${id}`, isActive: true,
   providerSpecificData: { chatgptAccountId: `workspace-${id}` } });
@@ -153,6 +154,34 @@ describe("Codex live catalog", () => {
     expect(sent.model).toBe(slug);
     expect(sent.reasoning).toMatchObject({ effort: "max", context: "all_turns" });
     expect(sent.input.at(-1).content).toContainEqual({ type: "input_audio", audio_url: "data:audio/wav;base64,QQ==" });
+  });
+
+  it("maps Persistent effort with live account metadata", async () => {
+    db.connections = [conn("persistent")];
+    db.upstream.mockResolvedValueOnce(Response.json({ models: [astra] }))
+      .mockResolvedValueOnce(Response.json({ error: { code: "model_not_found" } }, { status: 400 }));
+    await handleChat(request(slug + "(persistent)"));
+    const sent = JSON.parse(db.upstream.mock.calls.find(([url]) => url.endsWith("/responses"))[1].body);
+    expect(sent.reasoning.effort).toBe("disabled");
+  });
+
+  it("preserves Codex transport and limits in the shared catalog", async () => {
+    db.upstream.mockResolvedValueOnce(Response.json({ models: [astra] }));
+    const result = await discoverConnectionModels(conn("shared-catalog"));
+    expect(result.models.find(model => model.id === slug)).toMatchObject({
+      contextLength: 272000, maxOutputTokens: 128000, isVL: true, thinking_levels: levels,
+      responsesLite: true, defaultEffort: "low",
+    });
+  });
+
+  it("refreshes the account catalog on POST despite the warm cache", async () => {
+    db.connections = [conn("force-refresh")];
+    const context = { params: { id: "force-refresh" } };
+    await dashboard(null, context);
+    db.upstream.mockResolvedValueOnce(Response.json({ models: [{ slug: "account-new-model" }] }));
+    const result = await (await refreshDashboard(null, context)).json();
+    expect(result.models.some(model => model.id === "account-new-model")).toBe(true);
+    expect(db.upstream).toHaveBeenCalledTimes(2);
   });
 
   it("applies per-account enabled models even when another account is unrestricted", async () => {

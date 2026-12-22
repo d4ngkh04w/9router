@@ -7,6 +7,12 @@ vi.mock("next/server", () => ({
 vi.mock("@/models", () => ({ getProviderConnectionById: vi.fn(), getProviderNodeById: vi.fn() }));
 vi.mock("@/lib/localDb", () => ({ getProviderConnectionById: vi.fn(), updateProviderConnection: vi.fn() }));
 vi.mock("@/lib/network/connectionProxy", () => ({ resolveConnectionProxyConfig: vi.fn(async () => ({})) }));
+vi.mock("@/lib/modelCatalog/sync", () => ({
+  getProviderCatalog: async () => {
+    const { discoverConnectionModels } = await import("@/lib/modelCatalog/discovery");
+    return discoverConnectionModels(connection);
+  },
+}));
 vi.mock("../../open-sse/utils/proxyFetch.js", async (importOriginal) => ({
   ...await importOriginal(),
   proxyAwareFetch: (url, options) => fetch(url, options),
