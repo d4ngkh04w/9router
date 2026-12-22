@@ -7,7 +7,7 @@
 // sees it.
 import { describe, it, expect } from "vitest";
 
-import { ensureStreamToolCallIds } from "../../open-sse/utils/streamHelpers.js";
+import { ensureStreamToolCallIds, hasValuableContent } from "../../open-sse/utils/streamHelpers.js";
 import { createSSEStream } from "../../open-sse/utils/stream.js";
 import { translateResponse, initState } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
@@ -112,6 +112,21 @@ describe("openai→openai response translation", () => {
 });
 
 describe("passthrough SSE stream", () => {
+  it("preserves reasoning aliases and includes them in thinking accounting", async () => {
+    expect(hasValuableContent(chunk({ reasoning: "" }), FORMATS.OPENAI)).toBeFalsy();
+    expect(hasValuableContent(chunk({ reasoning: {} }), FORMATS.OPENAI)).toBeFalsy();
+    const delta = chunk({ reasoning: "checking" });
+    expect(hasValuableContent(delta, FORMATS.OPENAI)).toBeTruthy();
+    let completed;
+    const stream = createSSEStream({ mode: "passthrough", onStreamComplete: (response) => { completed = response; } });
+    const writer = stream.writable.getWriter();
+    const readPromise = readAll(stream.readable);
+    await writer.write(new TextEncoder().encode(`data: ${JSON.stringify(delta)}\n\ndata: [DONE]\n\n`));
+    await writer.close();
+    expect(await readPromise).toContain('"reasoning":"checking"');
+    expect(completed.thinking).toBe("checking");
+  });
+
   it("emits an id for a tool call that arrives without one", async () => {
     const sse = [
       chunk({ role: "assistant" }),
