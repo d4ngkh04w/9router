@@ -46,7 +46,7 @@ describe("CCode quota tracker", () => {
     await callUsage("  ccode-test-key  ", proxy);
     expect(proxyAwareFetch).toHaveBeenCalledExactlyOnceWith(LIMITS_URL, expect.objectContaining({
       method: "GET",
-      headers: { Authorization: "Bearer ccode-test-key", Accept: "application/json", "User-Agent": "Bun/1.4.2" },
+      headers: { Authorization: "Bearer ccode-test-key", Accept: "application/json", "User-Agent": "CCode/1.12.10", "x-ccode-client": "cli" },
       redirect: "error",
       cache: "no-store",
       signal: expect.any(AbortSignal),

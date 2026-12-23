@@ -1511,7 +1511,8 @@
     "baseUrl": "https://api.ccode.si/v1/chat/completions",
     "validateUrl": "https://api.ccode.si/v1/models",
     "headers": {
-      "User-Agent": "Bun/1.4.2"
+      "User-Agent": "CCode/1.12.10",
+      "x-ccode-client": "cli"
     },
     "format": "openai"
   },

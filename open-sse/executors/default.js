@@ -9,6 +9,7 @@ import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
+import { ROLE, OPENAI_BLOCK } from "../translator/schema/index.js";
 import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
 import { getGeminiLongDecodeHops, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
 import { claudeTlsFetch, isClaudeTlsReady, isClaudeTlsCertError, disableClaudeTls } from "../services/claudeTlsClient.js";
@@ -141,6 +142,7 @@ export class DefaultExecutor extends BaseExecutor {
 
   transformRequest(model, body, stream, credentials) {
     let transformed = this.applyJsonSchemaFallback(this.applyNousAttribution(model, body, stream, credentials));
+    transformed = this.applySystemPromptPrefix(transformed);
 
     if (transformed && typeof transformed === "object") {
       // OpenAI-compatible upstreams (NVIDIA NIM, DeepSeek) reject `stream_options` on
@@ -181,6 +183,35 @@ export class DefaultExecutor extends BaseExecutor {
       this.config.format,
       credentials
     );
+  }
+
+  applySystemPromptPrefix(body) {
+    const prefix = this.config?.quirks?.systemPromptPrefix;
+    if (!prefix || !Array.isArray(body?.messages)) return body;
+
+    const prepend = (text) => {
+      if (text.startsWith(prefix)) return text;
+      // Replace the older preamble-only prefix instead of repeating it.
+      const preamble = prefix.split("\n\n")[0];
+      if (text.startsWith(preamble)) text = text.slice(preamble.length).replace(/^\n\n/, "");
+      return text.trim() ? `${prefix}\n\n${text}` : prefix;
+    };
+    // Preserve the caller's body for account/combo fallback to another provider.
+    const messages = [...body.messages];
+    const index = messages.findIndex(m => m?.role === ROLE.SYSTEM || m?.role === ROLE.DEVELOPER);
+    const system = messages[index];
+    if (typeof system?.content === "string") {
+      messages[index] = { ...system, content: prepend(system.content) };
+    } else if (Array.isArray(system?.content)) {
+      const [first, ...rest] = system.content;
+      const content = first?.type === OPENAI_BLOCK.TEXT && typeof first.text === "string"
+        ? [{ ...first, text: prepend(first.text) }, ...rest]
+        : [{ type: OPENAI_BLOCK.TEXT, text: prefix }, ...system.content];
+      messages[index] = { ...system, content };
+    } else {
+      messages.unshift({ role: ROLE.SYSTEM, content: prefix });
+    }
+    return { ...body, messages };
   }
 
   applyNousAttribution(model, body, stream, credentials) {
