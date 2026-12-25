@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
-import { getModelAliases, setModelAlias, getCustomModels } from "@/models";
+import { getModelAliases, setModelAlias, getCustomModels, getProviderConnections } from "@/models";
+import { readProviderCatalogs } from "@/lib/db/repos/connectionsRepo.js";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
-import { AI_MODELS } from "@/shared/constants/models";
+import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
+import { activeCatalogProviders, catalogModelsByProvider } from "@/shared/utils/selectableModels";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { getCodexCatalog } from "@/sse/services/codexModels.js";
@@ -10,45 +12,60 @@ import { getCodexCatalog } from "@/sse/services/codexModels.js";
 // GET /api/models - Get models with aliases
 export async function GET() {
   try {
-    const modelAliases = await getModelAliases();
-    const disabled = await getDisabledModels();
+    const connections = await getProviderConnections({ isActive: true });
+    if (!connections.length) return NextResponse.json({ models: [] });
 
-    const codex = await getCodexCatalog();
-    const catalog = codex ? [
-      ...AI_MODELS.filter(m => m.provider !== "cx"),
-      ...Array.from(codex.models.values(), m => ({ provider: "cx", model: m.id, name: m.name })),
-    ] : AI_MODELS;
-    const models = catalog
-      .filter((m) => {
-        const alias = getProviderAlias(m.provider) || m.provider;
-        const list = disabled[alias] || disabled[m.provider] || [];
-        return !list.includes(m.model) && !(m.provider === "cx" && disabled.codex?.includes(m.model));
-      })
-      .map((m) => {
-        const fullModel = `${m.provider}/${m.model}`;
-        const providerAlias = getProviderAlias(m.provider) || m.provider;
-        const routedModel = `${providerAlias}/${m.model}`;
-        const live = m.provider === "cx" ? codex?.models.get(m.model) : null;
-        const c = live?.capabilities && !live.kind ? live.capabilities : getCapabilitiesForModel(m.provider, m.model);
-        const thinkingLevels = live?.thinking_levels ?? getThinkingLevels(m.provider, m.model);
-        return {
-          ...m,
+    const [modelAliases, disabled, custom, catalogs] = await Promise.all([
+      getModelAliases(), getDisabledModels(), getCustomModels(),
+      readProviderCatalogs(activeCatalogProviders(connections)),
+    ]);
+    const saved = catalogModelsByProvider(catalogs);
+    const enabledByProvider = new Map();
+    const models = [];
+    for (const providerId of new Set(connections.map(c => c.provider))) {
+      const provider = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
+      const alias = getProviderAlias(providerId);
+      const keys = new Set([providerId, provider, alias]);
+      const blocked = new Set([...keys].flatMap(key => disabled[key] || []));
+      if (blocked.has("*")) continue;
+
+      const accounts = connections.filter(c => c.provider === providerId);
+      const selections = accounts.map(c => c.providerSpecificData?.enabledModels);
+      const enabled = new Set(selections.filter(Array.isArray).flat());
+      // Codex combines each account's own catalog, including unrestricted accounts.
+      const codex = providerId === "codex" ? await getCodexCatalog(accounts) : null;
+      if (codex && selections.some(ids => !ids?.length)) enabled.clear();
+      const isEnabled = id => !blocked.has(id) && (
+        !enabled.size || enabled.has(id) || enabled.has(`${alias}/${id}`) || enabled.has(`${providerId}/${id}`)
+      );
+      for (const key of keys) enabledByProvider.set(key, isEnabled);
+
+      const rows = codex?.models.values() ?? saved[providerId] ?? getModelsByProviderId(providerId);
+      for (const row of rows) {
+        const { id, name } = row;
+        if (!isEnabled(id)) continue;
+        const fullModel = `${provider}/${id}`;
+        const c = getCapabilitiesForModel(provider, id);
+        const thinkingLevels = row.thinking_levels ?? getThinkingLevels(provider, id);
+        models.push({
+          provider, model: id, name: name || id,
           fullModel,
-          routedModel,
-          alias: modelAliases[fullModel] || m.model,
+          routedModel: `${alias}/${id}`,
+          alias: modelAliases[fullModel] || id,
           // Same per-model set /v1/models already publishes, so CLI-tool cards can
           // seed thinking levels instead of guessing them (Pi, opencode).
           ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0 ? { thinking_levels: thinkingLevels } : {}),
           caps: {
-            vision: c.vision,
-            ...(live && { audioInput: c.audioInput }),
-            search: c.search,
-            reasoning: c.reasoning,
-            contextWindow: c.contextWindow,
-            maxOutput: c.maxOutput,
+            vision: row.isVL ?? row.capabilities?.vision ?? c.vision,
+            ...(codex && { audioInput: row.capabilities?.audioInput ?? c.audioInput }),
+            search: row.capabilities?.search ?? c.search,
+            reasoning: row.isReasoning ?? row.capabilities?.reasoning ?? c.reasoning,
+            contextWindow: row.contextLength ?? row.capabilities?.contextWindow ?? c.contextWindow,
+            maxOutput: row.maxOutputTokens ?? row.capabilities?.maxOutput ?? c.maxOutput,
           },
-        };
-      });
+        });
+      }
+    }
 
     // Custom models ride along; their stored caps override the name heuristic.
     // A custom row whose provider alias routes to an already-listed model is a
@@ -61,9 +78,9 @@ export async function GET() {
     // provider-scoped entries and falls back to the generic patterns.
     const seenFull = new Set(models.map((m) => m.fullModel));
     const seenRouted = new Set(models.map((m) => m.routedModel));
-    const customModels = (await getCustomModels()).filter((m) => {
+    const customModels = custom.filter((m) => {
       if (!m?.id || (m.kind || m.type || "llm") !== "llm") return false;
-      if (["cx", "codex"].includes(m.providerAlias) && (disabled.cx?.includes(m.id) || disabled.codex?.includes(m.id))) return false;
+      if (!enabledByProvider.get(m.providerAlias)?.(m.id)) return false;
       if (seenRouted.has(`${m.providerAlias}/${m.id}`)) return false;
       return !seenFull.has(`${m.providerAlias}/${m.id}`);
     });

@@ -12,7 +12,9 @@ vi.mock("@/lib/localDb", () => ({
   getCombos: async () => [{ name: "dynamic", models: ["cx/gpt-6.3-astra(max)"] }],
   getComboByName: async () => null, getCustomModels: async () => [], getModelAliases: async () => ({}),
 }));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({ readProviderCatalogs: async () => new Map() }));
 vi.mock("@/models", () => ({
+  getProviderConnections: async ({ isActive }) => db.connections.filter(c => c.isActive === isActive),
   getProviderConnectionById: async id => db.connections.find(c => c.id === id),
   getCustomModels: async () => [], getModelAliases: async () => ({}),
 }));
@@ -205,6 +207,7 @@ describe("Codex live catalog", () => {
     expect(models.find(m => m.id === "dynamic").context_length).toBe(272000);
     expect(models.some(m => m.id === `cx/${slug}-review`)).toBe(false);
     const list = await (await picker()).json();
+    expect(list.models.every(m => m.provider === "cx" && m.model !== `${slug}-review`)).toBe(true);
     expect(list.models.find(m => m.routedModel === `cx/${slug}`)?.caps.contextWindow).toBe(272000);
     const data = await (await dashboard({ nextUrl: new URL("http://localhost/?allActive=1") }, { params: { id: "a" } })).json();
     expect(data.models.map(m => m.id)).toEqual(expect.arrayContaining([slug, "other"]));

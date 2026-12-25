@@ -14,9 +14,13 @@
 // 2. surviving custom rows resolve caps through the provider id, not the alias.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("@/lib/localDb", () => ({ getProviderConnections: async () => [] }));
+vi.mock("@/sse/services/codexModels.js", () => ({ getCodexCatalog: async () => null }));
+vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
+  readProviderCatalogs: vi.fn(async () => new Map()),
+}));
 
 vi.mock("@/models", () => ({
+  getProviderConnections: vi.fn(),
   getModelAliases: vi.fn(async () => ({})),
   setModelAlias: vi.fn(),
   getCustomModels: vi.fn(async () => []),
@@ -26,22 +30,67 @@ vi.mock("@/lib/disabledModelsDb", () => ({
 }));
 
 import { GET } from "@/app/api/models/route.js";
-import { getCustomModels } from "@/models";
+import { getCustomModels, getProviderConnections } from "@/models";
+import { getDisabledModels } from "@/lib/disabledModelsDb";
+import { readProviderCatalogs } from "@/lib/db/repos/connectionsRepo.js";
 
-function jsonRes(obj) {
-  return { json: async () => obj };
-}
-
-// The registry list comes from AI_MODELS (static import) — real registry, so
-// opencode-go/claude-haiku-5-5 is listed and any ocg/ custom shadow collides.
+// The real registry lists opencode-go/claude-haiku-5-5 under the UI alias ocg.
 async function fetchModels() {
   const res = await GET();
+  expect(res.status).toBe(200);
   const body = await res.json();
-  return body.models || [];
+  return body.models;
 }
 
 beforeEach(() => {
-  vi.mocked(getCustomModels).mockClear();
+  getCustomModels.mockResolvedValue([]);
+  getProviderConnections.mockResolvedValue([
+    { provider: "opencode-go", isActive: true },
+    { provider: "commandcode", isActive: true },
+  ]);
+});
+
+describe("GET /api/models active models", () => {
+  it("returns an empty list without active connections, even with stored custom models", async () => {
+    getProviderConnections.mockResolvedValueOnce([]);
+    getCustomModels.mockResolvedValue([{ providerAlias: "ocg", id: "custom" }]);
+    expect(await fetchModels()).toEqual([]);
+    expect(getProviderConnections).toHaveBeenCalledWith({ isActive: true });
+  });
+
+  it("applies disabled IDs and wildcards to catalog and custom models by provider ID and alias", async () => {
+    getDisabledModels.mockResolvedValueOnce({
+      ocg: ["hidden"], "opencode-go": ["claude-haiku-5-5"], cmc: ["*"],
+    });
+    getCustomModels.mockResolvedValueOnce([
+      { providerAlias: "ocg", id: "hidden" },
+      { providerAlias: "ocg", id: "claude-haiku-5-5" },
+      { providerAlias: "ocg", id: "visible" },
+      { providerAlias: "cmc", id: "disabled-provider" },
+      { providerAlias: "cc", id: "no-connection" },
+    ]);
+    const ids = (await fetchModels()).map(m => m.routedModel);
+    expect(ids.every(id => id.startsWith("ocg/"))).toBe(true);
+    expect(ids).toContain("ocg/visible");
+    expect(ids).not.toContain("ocg/hidden");
+    expect(ids).not.toContain("ocg/claude-haiku-5-5");
+  });
+
+  it("uses the synced catalog and combines model selections across active accounts", async () => {
+    getProviderConnections.mockResolvedValueOnce([
+      { provider: "commandcode", isActive: true },
+      { provider: "opencode-go", isActive: true, providerSpecificData: { enabledModels: ["ocg/claude-haiku-5-5"] } },
+      { provider: "opencode-go", isActive: true, providerSpecificData: { enabledModels: ["custom"] } },
+    ]);
+    const live = { id: "live", contextLength: 32000, isVL: true };
+    readProviderCatalogs.mockResolvedValueOnce(new Map([["commandcode", { models: [live] }]]));
+    getCustomModels.mockResolvedValueOnce([
+      { providerAlias: "ocg", id: "custom" }, { providerAlias: "ocg", id: "excluded" },
+    ]);
+    const models = await fetchModels();
+    expect(models.map(m => m.routedModel).sort()).toEqual(["cmc/live", "ocg/claude-haiku-5-5", "ocg/custom"]);
+    expect(models.find(m => m.routedModel === "cmc/live").caps).toMatchObject({ contextWindow: 32000, vision: true });
+  });
 });
 
 describe("/api/models — custom-model shadow dedupe", () => {
