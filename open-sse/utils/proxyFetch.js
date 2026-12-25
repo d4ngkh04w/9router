@@ -10,6 +10,8 @@ import {
 } from "../config/runtimeConfig.js";
 import { dbg } from "./debugLog.js";
 import { proxyTlsOptions } from "./proxyTls.js";
+import { createProxyDispatcher } from "./proxyDispatcher.js";
+import { isSocks5Url } from "./socks5.js";
 import { ensureClaudeCliVersion, applyClaudeCliVersion } from "./claudeCliVersion.js";
 
 const CLAUDE_UA_PROBE = /claude-cli\/\d/;
@@ -367,10 +369,8 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
     if (proxyDispatchers.size >= MEMORY_CONFIG.proxyDispatchersMaxSize) {
       proxyDispatchers.delete(proxyDispatchers.keys().next().value);
     }
-    const { ProxyAgent } = await import("undici");
     const tls = proxyTlsOptions(caPem);
-    const dispatcher = new ProxyAgent({
-      uri: normalized,
+    const dispatcher = await createProxyDispatcher(normalized, {
       connect: EYEBALLS_CONNECT,
       proxyTls: tls.proxyTls,
       requestTls: { ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}), ...tls.requestTls },
@@ -395,7 +395,7 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
     const dispatcher = await getDispatcher(proxyUrl, false, forceFreshSocket, caPem);
     return await rawFetch(url, { ...options, dispatcher });
   } catch (err) {
-    const isStrictSsl = options.strictTls === true || process.env.STRICT_SSL === "true" || process.env.STRICT_SSL === "1";
+    const isStrictSsl = isSocks5Url(proxyUrl) || options.strictTls === true || process.env.STRICT_SSL === "true" || process.env.STRICT_SSL === "1";
     if (!isStrictSsl && isTlsCertError(err)) {
       if (!isBodyReplaySafe(options.body)) {
         throw err;
@@ -509,9 +509,23 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   }
 
   const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);
+  // Reject an unresolved strict pool before environment or direct DNS fallback (#4333).
+  const proxyIntended = proxyOptions?.proxyPoolId
+    || proxyOptions?.enabled === true
+    || proxyOptions?.connectionProxyEnabled === true
+    || !!normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl);
+  if (!connectionProxyUrl && proxyOptions?.strictProxy === true && proxyIntended) {
+    throw new Error("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
+  }
+
   const envProxyUrl = connectionProxyUrl ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
   const proxyUrl = connectionProxyUrl || envProxyUrl;
   const forceFreshSocket = proxyOptions?.forceFreshSocket === true || options?.forceFreshSocket === true;
+
+  // SOCKS authenticates during the handshake. Never forward proxy credentials to the target.
+  if (isSocks5Url(proxyUrl) && options.headers && new Headers(options.headers).has("proxy-authorization")) {
+    throw new Error("Use the SOCKS5 URL for authentication, not a Proxy-Authorization header");
+  }
 
   // wreq-js has no per-session CA. A TLS-terminating pool owns the upstream
   // handshake, so use a verified CONNECT tunnel and never retry outside it.
@@ -529,7 +543,10 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   // keep the undici path below.
   if (proxyUrl && options?.directFetch?.proxyCapable === true) {
     try {
-      const res = await options.directFetch(url, { ...options, proxyUrl, ...(forceFreshSocket ? { forceFreshSocket } : {}) }, proxyUrl);
+      const res = await options.directFetch(url, {
+        ...options, proxyUrl, strictProxy: proxyOptions?.strictProxy === true,
+        ...(forceFreshSocket ? { forceFreshSocket } : {}),
+      }, proxyUrl);
       // Reported only after the adapter that holds the tunnel returned.
       const via = res?.headers?.get?.("x-9r-proxy-via");
       dbg("PROXY", `PROXY ROUTING VERIFIED | ${safeTargetHost(targetUrl)} | transport=adapter | proxy=${via || safeProxyHost(proxyUrl)} | status=${res?.status}`);
@@ -576,24 +593,6 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
       console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
       return fetchWithTlsFallback(url, options, null, forceFreshSocket);
     }
-  }
-
-  // Strict mode means "never leave over the direct IP". Reaching here with a
-  // proxy configured but unresolved is exactly that case — an inactive or
-  // empty pool, or every proxy removed — so refuse instead of silently
-  // exposing the real address (#4333). The catch blocks above only cover a
-  // proxy that was actually tried.
-  //
-  // Gate on a proxy being *intended*: callers like the Qoder executor set
-  // strictProxy to mean "do not replay this request directly if the proxy
-  // fails" (a replayed COSY signature returns 403), not "a proxy is required".
-  // With nothing configured they must keep working.
-  const proxyIntended = proxyOptions?.proxyPoolId
-    || proxyOptions?.enabled === true
-    || proxyOptions?.connectionProxyEnabled === true
-    || !!normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl);
-  if (proxyOptions?.strictProxy === true && proxyIntended) {
-    throw new Error("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
   }
 
   // got-scraping disabled — use native fetch directly

@@ -55,12 +55,11 @@ function normalizeProxyKey(proxyUrl) {
   const raw = typeof proxyUrl === "string" ? proxyUrl.trim() : "";
   if (!raw) return "";
   try {
-    // Credentials are part of the identity (auth context isolates pools), but
-    // must never surface in logs or error text. Keep only scheme://host:port.
+    // Only the redacted address may be returned in response headers.
     const parsed = new URL(raw);
     return `${parsed.protocol}//${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}`;
   } catch {
-    return raw; // unverifiable — treat the raw string as its own key
+    return "proxy";
   }
 }
 
@@ -80,7 +79,8 @@ async function buildSession(proxyUrl) {
 }
 
 async function loadSession(proxyUrl = "") {
-  const key = normalizeProxyKey(proxyUrl);
+  // Different credentials on a single SOCKS endpoint can select different Tor circuits.
+  const key = proxyUrl;
   if (!sessionsByProxy.has(key)) {
     if (sessionsByProxy.size >= SESSIONS_MAX) {
       // Evict oldest: a rotated-out pool identity should not hold connections.

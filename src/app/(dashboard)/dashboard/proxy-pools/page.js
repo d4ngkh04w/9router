@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { Badge, Button, Card, CardSkeleton, Input, Modal, Toggle, ConfirmModal } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
+import { isSocks5Url, parseSocks5Proxy } from "open-sse/utils/socks5.js";
 import { filterProxyPools, getVisibleProxyPoolSelection, updateProxyPoolSelection } from "@/shared/utils/proxyPoolSelection";
 
 function getStatusVariant(status) {
@@ -41,6 +42,7 @@ export default function ProxyPoolsPage() {
   const [showRelayMenu, setShowRelayMenu] = useState(false);
   const [editingProxyPool, setEditingProxyPool] = useState(null);
   const [formData, setFormData] = useState(normalizeFormData());
+  const socks5 = isSocks5Url(formData.proxyUrl);
   const [batchImportText, setBatchImportText] = useState("");
   const [vercelForm, setVercelForm] = useState({ vercelToken: "", projectName: "vercel-relay" });
   const [cloudflareForm, setCloudflareForm] = useState({ accountId: "", apiToken: "", projectName: "cloudflare-relay" });
@@ -119,10 +121,10 @@ export default function ProxyPoolsPage() {
     const payload = {
       name: formData.name.trim(),
       proxyUrl: formData.proxyUrl.trim(),
-      caPath: formData.caPath.trim(),
+      caPath: socks5 ? "" : formData.caPath.trim(),
       noProxy: formData.noProxy.trim(),
       isActive: formData.isActive === true,
-      strictProxy: formData.strictProxy === true,
+      strictProxy: formData.strictProxy,
     };
 
     if (!payload.name || !payload.proxyUrl) return;
@@ -510,6 +512,7 @@ export default function ProxyPoolsPage() {
     if (!trimmed) return null;
 
     if (trimmed.includes("://")) {
+      if (isSocks5Url(trimmed)) parseSocks5Proxy(trimmed);
       const parsed = new URL(trimmed);
       const hostLabel = parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
       return {
@@ -809,6 +812,7 @@ export default function ProxyPoolsPage() {
                     <Badge variant={pool.isActive ? "success" : "default"} size="sm">
                       {pool.isActive ? "active" : "inactive"}
                     </Badge>
+                    {isSocks5Url(pool.proxyUrl) && <Badge variant="default" size="sm">SOCKS5</Badge>}
                     {pool.type === "vercel" && (
                       <Badge variant="default" size="sm">vercel relay</Badge>
                     )}
@@ -825,7 +829,7 @@ export default function ProxyPoolsPage() {
                       {pool.boundConnectionCount || 0} bound
                     </Badge>
                   </div>
-                  <p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
+                  <p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl?.replace(/\/\/[^/]*@/, "//")}</p>
                   {pool.noProxy ? (
                     <p className="text-xs text-text-muted truncate">No proxy: {pool.noProxy}</p>
                   ) : null}
@@ -889,11 +893,11 @@ export default function ProxyPoolsPage() {
               id="batch-proxy-text"
               value={batchImportText}
               onChange={(e) => setBatchImportText(e.target.value)}
-              placeholder={"http://user:pass@127.0.0.1:7897\n127.0.0.1:7897:user:pass"}
+              placeholder={"socks5h://127.0.0.1:9050\nsocks5://user:pass@proxy.example.com:1080\nhttp://user:pass@127.0.0.1:7897"}
               className="w-full min-h-[180px] py-2.5 px-3.5 text-sm text-text-main lg-inset rounded-[14px] focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/50 transition-all"
             />
             <p className="text-xs text-text-muted mt-1">
-              Supported formats: protocol://user:pass@host:port, host:port:user:pass
+              HTTP, HTTPS, SOCKS5 or SOCKS5H URLs, or host:port:user:pass (HTTP). SOCKS5 imports enable Strict Proxy.
             </p>
           </div>
 
@@ -1155,8 +1159,15 @@ export default function ProxyPoolsPage() {
           <Input
             label="Proxy URL"
             value={formData.proxyUrl}
-            onChange={(e) => setFormData((prev) => ({ ...prev, proxyUrl: e.target.value }))}
+            onChange={(e) => {
+              const proxyUrl = e.target.value;
+              setFormData((prev) => ({
+                ...prev, proxyUrl,
+                strictProxy: isSocks5Url(proxyUrl) && !isSocks5Url(prev.proxyUrl) ? true : prev.strictProxy,
+              }));
+            }}
             placeholder="http://127.0.0.1:7897"
+            hint="HTTP, HTTPS, SOCKS5 or SOCKS5H. For Tor with remote DNS, use socks5h://127.0.0.1:9050 and keep Strict Proxy on."
           />
           <Input
             label="No Proxy"
@@ -1165,7 +1176,7 @@ export default function ProxyPoolsPage() {
             placeholder="localhost,127.0.0.1,.internal"
             hint="Comma-separated hosts/domains to bypass proxy"
           />
-          {(!editingProxyPool?.type || editingProxyPool.type === "http") && (
+          {!socks5 && (!editingProxyPool?.type || ["http", "socks5"].includes(editingProxyPool.type)) && (
             <Input
               label="CA certificate path (optional)"
               placeholder="C:\certs\mitmproxy-ca-cert.pem"
@@ -1194,7 +1205,7 @@ export default function ProxyPoolsPage() {
               <p className="text-xs text-text-muted">Fail request if proxy is unreachable instead of falling back to direct.</p>
             </div>
             <Toggle
-              checked={formData.strictProxy === true}
+              checked={formData.strictProxy}
               onChange={() => setFormData((prev) => ({ ...prev, strictProxy: !prev.strictProxy }))}
               disabled={saving}
             />

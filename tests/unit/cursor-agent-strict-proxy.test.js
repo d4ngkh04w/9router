@@ -92,7 +92,15 @@ describe("Cursor AgentService strict-proxy policy guard", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("non-strict proxy options keep today's direct h2 behavior", async () => {
+  it.each([true, false])("routes SOCKS5H pools through the h2 tunnel (strict: %s)", async strictProxy => {
+    const executor = new CursorExecutor();
+    const { connect } = stubSession(executor);
+    const connectionProxyUrl = "socks5h://127.0.0.1:9050";
+    await runAgent(executor, { strictProxy, connectionProxyEnabled: true, connectionProxyUrl });
+    expect(connect.mock.calls[0][3]).toBe(connectionProxyUrl);
+  });
+
+  it("non-strict HTTP proxy options keep today's direct h2 behavior", async () => {
     const executor = new CursorExecutor();
     const { connect } = stubSession(executor);
     await expect(runAgent(executor, {

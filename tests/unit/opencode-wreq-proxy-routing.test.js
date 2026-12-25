@@ -89,6 +89,17 @@ describe("opencodeTlsClient proxy-aware sessions", () => {
     expect(newFetch).toHaveBeenCalledTimes(1);
   });
 
+  it("isolates different credentials on the same SOCKS endpoint", async () => {
+    createSessionMock.mockImplementation(() => makeSession(vi.fn(async () => new Response("ok"))));
+    const { opencodeTlsFetch } = await import("../../open-sse/services/opencodeTlsClient.js");
+    for (const user of ["first", "second"]) {
+      const proxyUrl = `socks5h://${user}:secret@127.0.0.1:9050`;
+      const res = await opencodeTlsFetch("https://opencode.ai/a", {}, { proxyUrl });
+      expect(res.headers.get("x-9r-proxy-via")).toBe("socks5h://127.0.0.1:9050");
+    }
+    expect(createSessionMock).toHaveBeenCalledTimes(2);
+  });
+
   it("strips credentials from the proxy identity key", async () => {
     const { __test__ } = await import("../../open-sse/services/opencodeTlsClient.js");
     expect(__test__.normalizeProxyKey("socks5://user:p%40ss@127.0.0.1:9050")).toBe("socks5://127.0.0.1:9050");
@@ -182,5 +193,6 @@ describe("proxyAwareFetch delegates the proxy to the transport adapter", () => {
     await expect(proxyAwareFetch("https://opencode.ai/a", { directFetch: adapter },
       { connectionProxyEnabled: true, connectionProxyUrl: "socks5://127.0.0.1:9050", strictProxy: true }))
       .rejects.toThrow(/strictProxy=true/);
+    expect(adapter.mock.calls[0][1].strictProxy).toBe(true);
   });
 });

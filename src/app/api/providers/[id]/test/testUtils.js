@@ -1044,8 +1044,11 @@ export async function testSingleConnection(id) {
 
   const effectiveProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
 
-  if (effectiveProxy.connectionProxyEnabled && effectiveProxy.connectionProxyUrl && !effectiveProxy.vercelRelayUrl) {
-    const proxyResult = await testProxyUrl({ proxyUrl: effectiveProxy.connectionProxyUrl, caPem: effectiveProxy.connectionProxyCa });
+  const hasProxy = effectiveProxy.connectionProxyEnabled && effectiveProxy.connectionProxyUrl;
+  if (!effectiveProxy.vercelRelayUrl && (hasProxy || effectiveProxy.strictProxy)) {
+    const proxyResult = hasProxy
+      ? await testProxyUrl({ proxyUrl: effectiveProxy.connectionProxyUrl, caPem: effectiveProxy.connectionProxyCa })
+      : { ok: false, error: "Strict proxy pool is unavailable" };
     if (!proxyResult.ok) {
       const proxyError = proxyResult.error || `Proxy test failed with status ${proxyResult.status}`;
       await updateProviderConnection(id, {

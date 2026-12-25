@@ -25,6 +25,9 @@ import { chatChunkSse, sseChunk } from "../utils/sse.js";
 import { FORMATS } from "../translator/formats.js";
 import { ROLE, OPENAI_BLOCK } from "../translator/schema/index.js";
 import { proxyAwareFetch, resolveConnectionProxyUrl } from "../utils/proxyFetch.js";
+import { isSocks5Url, parseSocks5Proxy } from "../utils/socks5.js";
+import { connectSocks5 } from "../utils/proxyDispatcher.js";
+import { once } from "node:events";
 import http from "http";
 import tls from "tls";
 import zlib from "zlib";
@@ -261,10 +264,10 @@ export function encodeKvClientMessage(kvId, resultField, resultPayload, metadata
 }
 
 // AgentService is HTTP/2-only, so it cannot use proxyAwareFetch. A resolved
-// strict HTTP proxy is tunneled with CONNECT, then TLS ALPN h2 on that socket.
+// proxy is tunneled first, then TLS negotiates h2 on that socket.
 // When a proxy is intended AND strict AND no URL resolves (empty pool, noProxy
 // bypass), fail closed instead of opening a direct socket that exposes the
-// host IP (#4333). Non-strict callers keep today's direct connection.
+// host IP (#4333). Non-strict HTTP callers keep today's direct connection.
 // A vercel relay still rides plain fetch and stays off this path.
 const proxyIntended = (proxyOptions) => Boolean(
   proxyOptions?.proxyPoolId
@@ -273,19 +276,16 @@ const proxyIntended = (proxyOptions) => Boolean(
   || (proxyOptions?.url || proxyOptions?.connectionProxyUrl || "").trim().length > 0,
 );
 
-function strictAgentProxyUrl(proxyOptions, targetUrl) {
-  if (proxyOptions?.strictProxy !== true) return null;
-  if (proxyOptions?.vercelRelayUrl) return null;
-  if (!proxyIntended(proxyOptions)) return null;
-  return resolveConnectionProxyUrl(targetUrl, { ...proxyOptions, enabled: true });
+function agentProxyUrl(proxyOptions, targetUrl) {
+  if (proxyOptions?.vercelRelayUrl || !proxyIntended(proxyOptions)) return null;
+  if (proxyOptions.strictProxy !== true) {
+    const url = resolveConnectionProxyUrl(targetUrl, proxyOptions);
+    return isSocks5Url(url) ? url : null;
+  }
+  const url = resolveConnectionProxyUrl(targetUrl, { ...proxyOptions, enabled: true });
+  if (!url) throw new Error("Cursor AgentService requires a strict proxy that this HTTP/2 transport cannot honor; refusing to open a direct connection");
+  return url;
 }
-
-const proxyIntentFailed = (proxyOptions, targetUrl) => {
-  if (proxyOptions?.strictProxy !== true) return false;
-  if (!proxyIntended(proxyOptions)) return false;
-  if (proxyOptions?.vercelRelayUrl) return false;
-  return !strictAgentProxyUrl(proxyOptions, targetUrl);
-};
 
 function proxyBasicAuthorization(proxyUrl) {
   const parsed = new URL(proxyUrl);
@@ -295,12 +295,10 @@ function proxyBasicAuthorization(proxyUrl) {
   return `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
 }
 
-// HTTP CONNECT to the proxy, then TLS with ALPN h2. The returned socket is
-// already encrypted; http2.connect must use it as-is.
-function connectTlsThroughHttpProxy(targetHost, proxyUrl, signal, tlsOptions = null) {
+function connectHttpTunnel(targetHost, proxyUrl, signal) {
   const proxy = new URL(proxyUrl);
   if (proxy.protocol !== "http:") {
-    return Promise.reject(new Error("Cursor AgentService proxy must be an HTTP proxy"));
+    return Promise.reject(new Error("Cursor AgentService requires an HTTP or SOCKS5 proxy"));
   }
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -345,35 +343,28 @@ function connectTlsThroughHttpProxy(targetHost, proxyUrl, signal, tlsOptions = n
         return;
       }
       if (head?.length) socket.unshift(head);
-      const tlsSocket = tls.connect({
-        socket,
-        servername: targetHost,
-        ALPNProtocols: ["h2"],
-        ...(tlsOptions?.ca ? { ca: tlsOptions.ca } : {}),
-      });
-      const handshakeTimer = setTimeout(() => {
-        tlsSocket.destroy();
-        fail(new Error("proxy TLS handshake timed out"));
-      }, 15_000);
-      const onTlsError = (error) => {
-        clearTimeout(handshakeTimer);
-        tlsSocket.destroy();
-        fail(error);
-      };
-      tlsSocket.once("error", onTlsError);
-      tlsSocket.once("secureConnect", () => {
-        clearTimeout(handshakeTimer);
-        tlsSocket.off("error", onTlsError);
-        if (tlsSocket.alpnProtocol !== "h2") {
-          tlsSocket.destroy();
-          fail(new Error("proxy tunnel did not negotiate HTTP/2"));
-          return;
-        }
-        finish(null, tlsSocket);
-      });
+      finish(null, socket);
     });
     req.end();
   });
+}
+
+async function connectTlsThroughProxy(target, proxyUrl, signal, tlsOptions) {
+  const socket = isSocks5Url(proxyUrl)
+    ? await connectSocks5(parseSocks5Proxy(proxyUrl), target.hostname, Number(target.port || 443), { signal })
+    : await connectHttpTunnel(target.hostname, proxyUrl, signal);
+  const tlsSocket = tls.connect({ socket, servername: target.hostname, ALPNProtocols: ["h2"], ca: tlsOptions?.ca });
+  const timer = setTimeout(() => tlsSocket.destroy(new Error("proxy TLS handshake timed out")), 15_000);
+  try {
+    await once(tlsSocket, "secureConnect", { signal });
+    if (tlsSocket.alpnProtocol !== "h2") throw new Error("proxy tunnel did not negotiate HTTP/2");
+    return tlsSocket;
+  } catch (error) {
+    tlsSocket.destroy();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const CURSOR_STREAM_DEBUG = process.env.CURSOR_STREAM_DEBUG === "1";
@@ -655,7 +646,7 @@ export class CursorExecutor extends BaseExecutor {
     // createConnection must return a socket, not a promise, so the CONNECT
     // and TLS handshake finish before the h2 session is created.
     const tlsSocket = proxyUrl
-      ? await connectTlsThroughHttpProxy(urlObj.hostname, proxyUrl, signal, tlsOptions)
+      ? await connectTlsThroughProxy(urlObj, proxyUrl, signal, tlsOptions)
       : null;
     const client = tlsSocket
       ? http2.connect(`https://${urlObj.host}`, { createConnection: () => tlsSocket })
@@ -752,14 +743,7 @@ export class CursorExecutor extends BaseExecutor {
     if (!agentEndpoint) throw new Error("Cursor AgentService endpoint is not configured");
 
     const url = `${agentEndpoint}${AGENT_RUN_PATH}`;
-    // A resolved strict proxy is tunneled. A strict proxy that does not
-    // resolve still fails closed so the host IP is not exposed.
-    const tunneledProxyUrl = strictAgentProxyUrl(proxyOptions, url);
-    if (proxyIntentFailed(proxyOptions, url)) {
-      throw new Error(
-        "Cursor AgentService requires a strict proxy that this HTTP/2 transport cannot honor; refusing to open a direct connection"
-      );
-    }
+    const tunneledProxyUrl = agentProxyUrl(proxyOptions, url);
     const headers = this.buildHeaders(credentials);
     const requestController = new AbortController();
     if (signal?.addEventListener) {
@@ -1171,7 +1155,8 @@ export class CursorExecutor extends BaseExecutor {
     const transformedBody = this.transformRequest(model, body, stream, credentials);
 
     try {
-      const shouldForceFetch = proxyOptions?.enabled === true || proxyOptions?.connectionProxyEnabled === true || !!proxyOptions?.vercelRelayUrl;
+      const shouldForceFetch = proxyOptions?.enabled === true || proxyOptions?.connectionProxyEnabled === true || !!proxyOptions?.vercelRelayUrl ||
+        (proxyOptions?.strictProxy === true && proxyIntended(proxyOptions));
       const response = (http2 && !shouldForceFetch)
         ? await this.makeHttp2Request(url, headers, transformedBody, signal)
         : await this.makeFetchRequest(url, headers, transformedBody, signal, proxyOptions);

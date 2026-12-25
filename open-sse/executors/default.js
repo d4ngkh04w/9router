@@ -23,8 +23,8 @@ const CLAUDE_TLS_DIRECT_FETCH = Object.assign(
     } catch (error) {
       if (!isClaudeTlsCertError(error)) throw error;
       disableClaudeTls(error.message);
-      const { directFetch, proxyUrl: _proxyUrl, ...nativeOptions } = options;
-      return proxyAwareFetch(url, nativeOptions, proxyUrl ? { enabled: true, url: proxyUrl } : null);
+      const { directFetch, proxyUrl: _proxyUrl, strictProxy, ...nativeOptions } = options;
+      return proxyAwareFetch(url, nativeOptions, proxyUrl ? { enabled: true, url: proxyUrl, strictProxy } : null);
     }
   },
   { proxyCapable: true }

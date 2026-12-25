@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { applyPoolCa } from "@/lib/network/proxyCa";
+import { applyPoolProtocol } from "@/lib/network/proxyPoolInput";
 import {
   deleteProxyPool,
   getProviderConnections,
@@ -7,7 +8,7 @@ import {
   updateProxyPool,
 } from "@/models";
 
-function normalizeProxyPoolUpdate(body = {}) {
+function normalizeProxyPoolUpdate(body = {}, existing) {
   const updates = {};
 
   if (Object.prototype.hasOwnProperty.call(body, "name")) {
@@ -34,16 +35,8 @@ function normalizeProxyPoolUpdate(body = {}) {
     updates.isActive = body?.isActive === true;
   }
 
-  if (Object.prototype.hasOwnProperty.call(body, "strictProxy")) {
-    updates.strictProxy = body?.strictProxy === true;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(body, "type")) {
-    const validTypes = ["http", "vercel", "cloudflare", "deno", "netlify"];
-    updates.type = validTypes.includes(body?.type) ? body.type : "http";
-  }
-
-  return { updates };
+  const error = applyPoolProtocol(body, updates, existing);
+  return error ? { error } : { updates };
 }
 
 function countBoundConnections(connections = [], proxyPoolId) {
@@ -78,7 +71,7 @@ export async function PUT(request, { params }) {
     }
 
     const body = await request.json();
-    const normalized = normalizeProxyPoolUpdate(body);
+    const normalized = normalizeProxyPoolUpdate(body, existing);
 
     if (normalized.error) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });

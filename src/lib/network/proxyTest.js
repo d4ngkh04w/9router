@@ -1,4 +1,5 @@
-import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { fetch as undiciFetch } from "undici";
+import { createProxyDispatcher } from "open-sse/utils/proxyDispatcher.js";
 import { proxyTlsOptions } from "open-sse/utils/proxyTls.js";
 
 const DEFAULT_TEST_URL = "https://google.com/";
@@ -43,7 +44,9 @@ export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs, caPem } = {})
 
   try {
     try {
-      dispatcher = new ProxyAgent({ uri: normalizedProxyUrl, ...proxyTlsOptions(caPem) });
+      dispatcher = await createProxyDispatcher(normalizedProxyUrl, {
+        ...proxyTlsOptions(caPem), connectTimeout: normalizedTimeoutMs,
+      });
     } catch (err) {
       return {
         ok: false,
