@@ -7,6 +7,7 @@
 - **CCode**: show live 5-hour, weekly and monthly USD usage and reset times in Quota Tracker through the official limits API; display dollar amounts with up to three decimal places.
 
 ## Fixes
+- **TokenRouter**: escape embedded NUL characters in chat text and tool descriptions to prevent HTTP 400 errors when replaying conversation history.
 - **CCode**: improve CLI compatibility for chat requests, model discovery, key validation and quota tracking.
 - **OpenCode Free**: omit `stop` for `oc/muse-ember-1.1-free` and its thinking variants, matching OpenCode Go.
 - **Streaming**: keep OpenAI-compatible thinking deltas on the alias shape — engines like Hetzner Inference (SGLang fronting `Qwen3.8-27B`) stream reasoning as `delta.reasoning` instead of `delta.reasoning_content`, and the passthrough filter dropped those chunks as "no valuable content", so OpenAI-format clients saw no thinking text at all (only `usage.reasoning_tokens`). `hasValuableContent` now counts a non-empty string `delta.reasoning` as content, and the thinking char accounting uses `extractReasoningText` so usage logs match what the client received. Claude-format clients were unaffected (the translate path already extracts the alias)

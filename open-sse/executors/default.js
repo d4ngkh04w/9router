@@ -30,6 +30,35 @@ const CLAUDE_TLS_DIRECT_FETCH = Object.assign(
   { proxyCapable: true }
 );
 
+// Escape only human-readable text. Tool arguments and schemas must round-trip unchanged.
+function escapePromptNuls(body) {
+  if (!Array.isArray(body?.messages)) return body;
+
+  function escapeField(obj, key) {
+    const text = obj?.[key];
+    return typeof text === "string" && text.includes("\0")
+      ? { ...obj, [key]: text.replaceAll("\0", "\\0") }
+      : obj;
+  }
+
+  const messages = body.messages.map(message => {
+    let next = escapeField(message, "reasoning_content");
+    next = escapeField(next, "reasoning");
+    next = escapeField(next, "refusal");
+    if (!Array.isArray(next?.content)) return escapeField(next, "content");
+    const content = next.content.map(part => escapeField(part, "text"));
+    return { ...next, content };
+  });
+  const result = { ...body, messages };
+  if (Array.isArray(body.tools)) {
+    result.tools = body.tools.map(tool => {
+      const fn = escapeField(tool?.function, "description");
+      return fn === tool?.function ? tool : { ...tool, function: fn };
+    });
+  }
+  return result;
+}
+
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
 const XAPIKEY = { combined: true, header: "x-api-key", scheme: "raw" };
@@ -143,6 +172,7 @@ export class DefaultExecutor extends BaseExecutor {
   transformRequest(model, body, stream, credentials) {
     let transformed = this.applyJsonSchemaFallback(this.applyNousAttribution(model, body, stream, credentials));
     transformed = this.applySystemPromptPrefix(transformed);
+    if (this.config?.quirks?.escapePromptNuls) transformed = escapePromptNuls(transformed);
 
     if (transformed && typeof transformed === "object") {
       // OpenAI-compatible upstreams (NVIDIA NIM, DeepSeek) reject `stream_options` on
