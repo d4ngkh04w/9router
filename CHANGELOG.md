@@ -8,6 +8,7 @@
 - **CCode**: show live 5-hour, weekly and monthly USD usage and reset times in Quota Tracker through the official limits API; display dollar amounts with up to three decimal places.
 
 ## Fixes
+- **Cline/ClinePass**: preserve the WorkOS token prefix in OAuth request headers to prevent authentication failures surfacing as HTTP 401.
 - **TokenRouter**: escape embedded NUL characters in chat text and tool descriptions to prevent HTTP 400 errors when replaying conversation history.
 - **CCode**: improve CLI compatibility for chat requests, model discovery, key validation and quota tracking.
 - **OpenCode Free**: omit `stop` for `oc/muse-ember-1.1-free` and its thinking variants, matching OpenCode Go.
