@@ -1,15 +1,17 @@
-// Quota auto-ping scheduler: warms 5h windows by sending tiny opt-in requests right after reset.
+// Quota auto-ping scheduler: tiny opt-in requests after reset or on a schedule.
 import "open-sse/index.js";
 
 import { getSettings, getProviderConnections, updateProviderConnection } from "@/lib/localDb";
 import { getClaudeUsage } from "open-sse/services/usage/claude.js";
 import { getCodexUsage } from "open-sse/services/usage/codex.js";
+import { getTokenHarborUsage } from "open-sse/services/usage/tokenharbor.js";
+import { PROVIDERS } from "open-sse/providers/index.js";
 import { getExecutor } from "open-sse/executors/index.js";
 import { CLAUDE_CLI_SPOOF_HEADERS } from "open-sse/providers/shared.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
-import { QUOTA_AUTOPING_CONFIG } from "@/shared/constants/config";
+import { QUOTA_AUTOPING_CONFIG, supportsQuotaAutoPing } from "@/shared/constants/config";
 import { getDuePingSlot, normalizePingSchedule } from "@/shared/services/quotaPingSchedule";
 
 const C = QUOTA_AUTOPING_CONFIG;
@@ -23,6 +25,10 @@ const providerHandlers = {
   codex: {
     getUsage: getCodexUsage,
     sendPing: sendCodexPing,
+  },
+  tokenharbor: {
+    getUsage: getTokenHarborUsage,
+    sendPing: sendTokenHarborPing,
   },
 };
 
@@ -91,7 +97,7 @@ function shouldPingForReset(providerConfig, cachedReset, resetAt, now) {
   }
 
   const resetMs = new Date(resetAt).getTime();
-  return Number.isFinite(resetMs) && now >= resetMs - C.pingLeadMs;
+  return Number.isFinite(resetMs) && now >= resetMs - (providerConfig.pingLeadMs ?? C.pingLeadMs);
 }
 
 function getConnectionSchedule(settings, providerConfig, connectionId) {
@@ -125,6 +131,29 @@ async function sendClaudePing(connection, providerConfig, proxyOptions, deps) {
     }),
   }, proxyOptions);
   return res.ok;
+}
+
+async function sendTokenHarborPing(connection, config, proxyOptions, deps, quota) {
+  const model = quota?.pingModel;
+  if (!model?.endsWith(":free")) return false;
+  // Bypass routing and model fallback so a failed free request cannot become paid.
+  const response = await deps.proxyAwareFetch(PROVIDERS.tokenharbor.baseUrl, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${connection.apiKey.trim()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      max_tokens: config.pingMaxTokens,
+      messages: [{ role: "user", content: config.pingText }],
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+  }, proxyOptions).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel?.();
+    return false;
+  }
+  const data = await response.json().catch(() => null);
+  return !data?.error && Boolean(data?.choices?.length);
 }
 
 function buildCodexPingInput(text) {
@@ -194,6 +223,9 @@ function shouldSkipAfterFailure(state, key, nowMs = Date.now()) {
 
 async function pingConnection(conn, provider, providerConfig, handler, deps, state = g, schedule = null, reactive = true) {
   const key = cacheKey(provider, conn.id);
+  const dueSlot = schedule ? getDuePingSlot(schedule) : null;
+  const slotPending = Boolean(dueSlot) && conn.lastPingedSlotKey !== dueSlot.key;
+  if (!reactive && !slotPending) return;
 
   // resetAt is stable for time-based windows; Codex polls every tick because inactive windows slide forward.
   // A schedule needs a fresh look every tick, since its slots do not depend on resetAt.
@@ -206,37 +238,42 @@ async function pingConnection(conn, provider, providerConfig, handler, deps, sta
   const proxyCfg = await deps.resolveConnectionProxyConfig(conn.providerSpecificData);
   const proxyOptions = buildProxyOptions(proxyCfg);
 
+  const apiKeyAuth = providerConfig.authType === "apikey";
   let connection = conn;
-  try {
-    const r = await deps.refreshAndUpdateCredentials(connection, false, proxyOptions);
-    connection = r.connection;
-  } catch (e) {
-    state.failureCache[key] = Date.now();
-    console.warn(`[AutoPing] ${provider}:${conn.id}: refresh failed: ${e.message}`);
-    return;
+  if (!apiKeyAuth) {
+    try {
+      const r = await deps.refreshAndUpdateCredentials(connection, false, proxyOptions);
+      connection = r.connection;
+    } catch (e) {
+      state.failureCache[key] = Date.now();
+      console.warn(`[AutoPing] ${provider}:${conn.id}: refresh failed: ${e.message}`);
+      return;
+    }
   }
 
-  const usage = await handler.getUsage(connection.accessToken, proxyOptions);
+  const usage = await handler.getUsage(apiKeyAuth ? connection.apiKey : connection.accessToken, proxyOptions);
   const quotas = usage?.quotas || {};
   const quota = quotas?.[providerConfig.quotaKey];
   let resetAt = quota?.resetAt;
   if (resetAt) state.resetCache[key] = resetAt;
 
+  if (provider === "tokenharbor" && !quota?.pingModel) return;
   if (providerConfig.skipWhenBlockingQuotaExhausted && hasExhaustedBlockingQuota(quotas, providerConfig.quotaKey)) return;
   if (isQuotaExhausted(quota)) return;
 
   const now = Date.now();
   let resetKey = resetAt ? normalizeResetKey(resetAt) : null;
 
-  // Anchored schedule runs alongside the reactive path: it fires on its own wall-clock
-  // slots, whether or not the provider reported a reset.
-  const dueSlot = schedule ? getDuePingSlot(schedule, now) : null;
-  const slotPending = Boolean(dueSlot) && connection.lastPingedSlotKey !== dueSlot.key;
-
-  if (slotPending) {
-    if (wasPingedRecently(connection, providerConfig.minPingIntervalMs, now)) return;
-  } else {
-    if (!reactive || !resetAt) return;
+  if (wasPingedRecently(connection, providerConfig.minPingIntervalMs, now)) return;
+  // The first free request starts Token Harbor's window, so there is no reset date yet.
+  const inactive = provider === "tokenharbor" && quota.inactive;
+  if (!slotPending && inactive) {
+    const previousDeadline = Date.parse(cachedReset);
+    if (previousDeadline <= now) {
+      if (Date.parse(connection.lastPingAt) >= previousDeadline) return;
+    } else if (wasPingedRecently(connection, 7 * 86400000, now)) return;
+  } else if (!slotPending) {
+    if (!resetAt) return;
 
     const lastPingedResetKey = connection.lastPingedResetKey || normalizeResetKey(connection.lastPingedResetAt);
 
@@ -252,7 +289,6 @@ async function pingConnection(conn, provider, providerConfig, handler, deps, sta
 
     // Claude waits for reset. Codex pings only when resetAt slides, which means the 5h window is inactive.
     if (!shouldPingForReset(providerConfig, cachedReset, resetAt, now)) return;
-    if (wasPingedRecently(connection, providerConfig.minPingIntervalMs, now)) return;
     if (lastPingedResetKey === resetKey) return;
   }
 
@@ -260,7 +296,7 @@ async function pingConnection(conn, provider, providerConfig, handler, deps, sta
   // the failure cooldown delays its retry rather than discarding the cycle.
   const catchingUpReset = resetAt !== quota?.resetAt;
   if (catchingUpReset) state.resetCache[key] = resetAt;
-  const ok = await handler.sendPing(connection, providerConfig, proxyOptions, deps);
+  const ok = await handler.sendPing(connection, providerConfig, proxyOptions, deps, quota);
   if (!ok) {
     // Do not mark reset/slot as pinged unless upstream accepted the tiny request.
     state.failureCache[key] = Date.now();
@@ -271,8 +307,9 @@ async function pingConnection(conn, provider, providerConfig, handler, deps, sta
   if (catchingUpReset) state.resetCache[key] = quota.resetAt;
   delete state.failureCache[key];
   const pingedAt = new Date().toISOString();
+  const recordReset = resetAt && !(slotPending && provider === "tokenharbor");
   await deps.updateProviderConnection(connection.id, {
-    ...(resetAt ? { lastPingedResetAt: resetAt, lastPingedResetKey: resetKey } : {}),
+    ...(recordReset ? { lastPingedResetAt: resetAt, lastPingedResetKey: resetKey } : {}),
     ...(slotPending ? { lastPingedSlotKey: dueSlot.key } : {}),
     lastPingAt: pingedAt,
     updatedAt: pingedAt,
@@ -310,7 +347,7 @@ export async function runQuotaAutoPingTick(deps = createDefaultDeps(), state = g
       // A schedule stands on its own: an account can run only on its slots, with the
       // reactive ping left off.
       const targets = conns.filter((conn) => (
-        conn.authType === "oauth"
+        conn.provider === provider && conn.isActive !== false && supportsQuotaAutoPing(conn)
         && (enabledMap[conn.id] === true || normalizePingSchedule(scheduleMap[conn.id]) !== null)
       ));
       for (const conn of targets) {

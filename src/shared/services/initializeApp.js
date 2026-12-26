@@ -16,6 +16,7 @@ import {
 import { getMitmStatus, startMitm, loadEncryptedPassword, initDbHooks, restoreToolDNS, removeAllDNSEntriesSync } from "@/mitm/manager";
 import { syncToJson as syncMitmAliasCache } from "@/lib/mitmAliasCache";
 import { killAllBridges } from "@/lib/mcp/stdioSseBridge";
+import { AUTO_PING_SETTINGS_KEYS } from "@/shared/constants/config";
 
 // Inject correct paths and DB hooks into manager.js (CJS) from ESM context
 (function bootstrapMitm() {
@@ -121,9 +122,9 @@ async function runHeavyStartup() {
 // Cheap local check: keeps the scheduler module (and its provider graph) unloaded
 // when nothing opted in. An enabled schedule counts on its own.
 function hasQuotaAutoPingEnabled(settings) {
-  return [settings?.claudeAutoPing, settings?.codexAutoPing].some((config) => (
-    Object.values(config?.connections || {}).some(Boolean)
-    || Object.values(config?.schedules || {}).some((schedule) => schedule?.enabled === true)
+  return Object.values(AUTO_PING_SETTINGS_KEYS).some((key) => (
+    Object.values(settings?.[key]?.connections || {}).some(Boolean)
+    || Object.values(settings?.[key]?.schedules || {}).some((schedule) => schedule?.enabled === true)
   ));
 }
 

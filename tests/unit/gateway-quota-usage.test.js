@@ -1,4 +1,4 @@
-// Quota Tracker for the synthetic + deeprelay gateways. Payloads below are the
+// Quota Tracker for gateways. Synthetic and DeepRelay payloads are the
 // live-probed shapes from 2026-11-11 (real key), pinned here so a vendor shape
 // drift breaks the test instead of the dashboard.
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -13,7 +13,7 @@ import {
   USAGE_SUPPORTED_PROVIDERS,
   USAGE_APIKEY_PROVIDERS,
 } from "../../src/shared/constants/providers.js";
-import { parseQuotaData } from "../../src/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils.js";
+import { getRemainingPercentage, parseQuotaData } from "../../src/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils.js";
 
 const SYNTHETIC_URL = "https://api.synthetic.new/v2/quotas";
 const DEEPRELAY_BALANCE_URL = "https://api.deeprelay.ai/v1/billing/balance";
@@ -60,9 +60,9 @@ const SAMPLE_DEEPRELAY_BALANCE = {
 // Every key probed so far answers this — the handler must then emit no spend row.
 const EMPTY_DEEPRELAY_USAGE = { data: [], next_cursor: null };
 
-describe("synthetic + deeprelay registry usage flags", () => {
+describe("gateway registry usage flags", () => {
   it("are listed for the apikey quota dashboard", () => {
-    for (const id of ["synthetic", "deeprelay"]) {
+    for (const id of ["synthetic", "deeprelay", "tokenharbor"]) {
       expect(USAGE_SUPPORTED_PROVIDERS).toContain(id);
       expect(USAGE_APIKEY_PROVIDERS).toContain(id);
     }
@@ -73,6 +73,77 @@ describe("synthetic + deeprelay registry usage flags", () => {
   it("lists opendesign-go once it has a usage handler", () => {
     expect(USAGE_SUPPORTED_PROVIDERS).toContain("opendesign-go");
     expect(USAGE_APIKEY_PROVIDERS).toContain("opendesign-go");
+  });
+});
+
+describe("Token Harbor allowance", () => {
+  const connection = { provider: "tokenharbor", apiKey: " test-key " };
+  const resetAt = "2026-11-12T09:12:44.512Z";
+  beforeEach(() => vi.clearAllMocks());
+
+  it("reads the free bar with the saved key and connection proxy, including 0% used", async () => {
+    const proxy = { connectionProxyEnabled: true };
+    proxyAwareFetch.mockResolvedValueOnce(jsonResponse({
+      on_plan: false, plan_used_pct: 0, used_pct: 0, reset_at: resetAt,
+    }));
+    const usage = await getUsageForProvider(connection, proxy);
+    expect(proxyAwareFetch).toHaveBeenCalledWith("https://tokenharbor.ai/api/cli/free-tier", expect.objectContaining({
+      method: "GET", redirect: "error", cache: "no-store",
+      headers: expect.objectContaining({ Authorization: "Bearer test-key" }),
+    }), proxy);
+    expect(usage.plan).toBe("Free Access");
+    const rows = parseQuotaData(connection.provider, usage);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ name: "Free allowance", used: 0, total: 100, unit: "%", resetAt });
+    expect(getRemainingPercentage(rows[0])).toBe(100);
+  });
+
+  it("keeps Pass and Free percentages separate with the same reset time", async () => {
+    proxyAwareFetch.mockResolvedValueOnce(jsonResponse({
+      used_pct: 12, on_plan: true, plan_name: "Office Pass", plan_used_pct: 37,
+      period_ends_at: "2026-11-12T09:12:44.512+00:00",
+    }));
+    const usage = await getUsageForProvider(connection);
+    expect(parseQuotaData(connection.provider, usage)).toMatchObject([
+      { name: "Free allowance", used: 12, remainingPercentage: 88, resetAt },
+      { name: "Office Pass", used: 37, remainingPercentage: 63, resetAt },
+    ]);
+  });
+
+  it("does not invent a reset before the first request", async () => {
+    proxyAwareFetch.mockResolvedValueOnce(jsonResponse({ activated: false, used_pct: 0, reset_at: null }));
+    const usage = await getUsageForProvider(connection);
+    expect(usage.quotas["Free allowance"].resetAt).toBeNull();
+  });
+
+  it.each([{ free_unavailable: true }, { models_enabled: false }])("explains unavailable free access and keeps the Pass: %j", async (flags) => {
+    proxyAwareFetch.mockResolvedValueOnce(jsonResponse({
+      ...flags, used_pct: 100, reset_at: resetAt, on_plan: true, plan_used_pct: 100,
+    }));
+    const usage = await getUsageForProvider(connection);
+    expect(usage.message).toMatch(/unavailable|disabled/);
+    expect(usage.quotas["Free allowance"]).toBeUndefined();
+    expect(usage.quotas["Pass allowance"].remainingPercentage).toBe(0);
+  });
+
+  it("skips missing keys and never echoes upstream errors", async () => {
+    expect((await getUsageForProvider({ ...connection, apiKey: " " })).message).toMatch(/API key/);
+    expect(proxyAwareFetch).not.toHaveBeenCalled();
+    for (const status of [401, 403, 500]) {
+      proxyAwareFetch.mockResolvedValueOnce(jsonResponse({ message: "test-key" }, status));
+      const usage = await getUsageForProvider(connection);
+      expect(usage.message).toMatch(/API key|email|500/);
+      expect(usage.message).not.toContain("test-key");
+    }
+    proxyAwareFetch.mockRejectedValueOnce(new Error("test-key"));
+    expect((await getUsageForProvider(connection)).message).not.toContain("test-key");
+  });
+
+  it.each([null, "", -1, 101])("does not show a full allowance for invalid used_pct: %j", async (used_pct) => {
+    proxyAwareFetch.mockResolvedValueOnce(jsonResponse({ used_pct }));
+    const usage = await getUsageForProvider(connection);
+    expect(usage.quotas).toBeUndefined();
+    expect(usage.message).toMatch(/no valid/i);
   });
 });
 

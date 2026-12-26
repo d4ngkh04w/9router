@@ -151,6 +151,9 @@ export default function QuotaTable({
           const isCreditBalance = quota.isCreditBalance === true;
           const usedAmount = formatQuotaAmount(quota.used, quota.unit);
           const totalAmount = formatQuotaAmount(quota.total, quota.unit);
+          const usageLabel = quota.unit === "%"
+            ? `${usedAmount}% used`
+            : `${usedAmount} / ${quota.total > 0 ? totalAmount : "∞"}${quota.unit ? ` ${quota.unit}` : ""}`;
           const colors = isCreditBalance
             ? { text: "text-blue-600 dark:text-blue-400", bg: "bg-blue-500", bgLight: "bg-blue-500/10", emoji: "💰" }
             : getColorClasses(quota.colorPercentage ?? quota.remaining);
@@ -236,16 +239,14 @@ export default function QuotaTable({
                         ? `${usedAmount} used · Unlimited`
                         : isCreditBalance
                         ? `Credit balance: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                        : `${usedAmount} / ${quota.total > 0 ? totalAmount : "∞"}`
+                        : usageLabel
                     }
                   >
                     {isUnlimited
                       ? `${usedAmount} used · Unlimited`
                       : isCreditBalance
                       ? `Credit: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                      : `${usedAmount} / ${quota.total > 0 ? totalAmount : "∞"}${
-                          quota.unit ? ` ${quota.unit}` : ""
-                        }`}
+                      : usageLabel}
                   </span>
                   <span className={`font-medium tabular-nums ${isUnlimited ? "text-green-600 dark:text-green-400" : isCreditBalance ? "text-blue-600 dark:text-blue-400" : colors.text} shrink-0`}>
                     {isUnlimited ? "Unlimited" : isCreditBalance ? "" : `${quota.remaining}%`}

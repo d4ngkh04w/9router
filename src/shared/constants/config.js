@@ -62,7 +62,7 @@ export const CONSOLE_LOG_CONFIG = {
 // Client-side store TTL: how long fetched data stays fresh before re-fetching
 export const CLIENT_STORE_TTL_MS = 60000;
 
-// Quota auto-ping: keep 5h windows warm by sending a tiny request right after reset.
+// Quota auto-ping: send a tiny request on reset or on a schedule.
 export const QUOTA_AUTOPING_CONFIG = {
   tickIntervalMs: 60000,                // scheduler tick
   pingLeadMs: 5000,                     // fire once reset passes (within tolerance)
@@ -89,5 +89,24 @@ export const QUOTA_AUTOPING_CONFIG = {
       pingInstructions: "Reply with OK.",
       pingReasoningEffort: "none",
     },
+    tokenharbor: {
+      settingsKey: "tokenharborAutoPing",
+      quotaKey: "Free allowance",
+      authType: "apikey",
+      pingLeadMs: 0,
+      minPingIntervalMs: 600000,
+      pingText: "hi",
+      pingMaxTokens: 1,
+    },
   },
 };
+
+export const AUTO_PING_SETTINGS_KEYS = Object.fromEntries(
+  Object.entries(QUOTA_AUTOPING_CONFIG.providers).map(([id, config]) => [id, config.settingsKey])
+);
+
+export function supportsQuotaAutoPing({ provider, authType }) {
+  const config = QUOTA_AUTOPING_CONFIG.providers[provider];
+  if (!config?.settingsKey) return false;
+  return config.authType === "apikey" ? authType === "apikey" || authType === "api_key" : authType === "oauth";
+}

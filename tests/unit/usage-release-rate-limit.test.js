@@ -83,6 +83,7 @@ describe("releaseRateLimitFromUsage", () => {
 
   it.each([
     ["a window is exhausted", limited(), percentQuota(0)],
+    ["Token Harbor only reports weekly allowance", limited({ provider: "tokenharbor" }), percentQuota(80)],
     ["usage is a soft failure", limited(), { message: "Usage API unavailable" }],
     ["usage has no measured window", limited(), { quotas: { x: { unlimited: true } } }],
     ["the error is not a 429", limited({ errorCode: 401 }), percentQuota(40)],

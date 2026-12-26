@@ -877,6 +877,7 @@ export function parseQuotaData(provider, data) {
       case "opendesign-go":
       case "deeprelay":
       case "synthetic":
+      case "tokenharbor":
       case "ccode":
         // Gateway quota rows: windows carry remainingPercentage; wallet/spend
         // rows also carry a currency unit and an explicit unlimited flag.

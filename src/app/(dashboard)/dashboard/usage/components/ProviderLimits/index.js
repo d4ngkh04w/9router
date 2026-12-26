@@ -35,6 +35,7 @@ import { ConfirmModal, EditConnectionModal } from "@/shared/components";
 import AutoPingScheduleModal from "@/app/(dashboard)/dashboard/providers/[id]/AutoPingScheduleModal";
 import UsageCredentialModal from "./UsageCredentialModal";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
+import { AUTO_PING_SETTINGS_KEYS, supportsQuotaAutoPing } from "@/shared/constants/config";
 import { USAGE_SUPPORTED_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 
@@ -48,16 +49,6 @@ const KIRO_METHOD_LABELS = {
   github: "GitHub",
   imported: "Imported Token",
   api_key: "API Key",
-};
-
-const AUTO_PING_SETTINGS_KEYS = {
-  claude: "claudeAutoPing",
-  codex: "codexAutoPing",
-};
-
-const AUTO_PING_TOOLTIPS = {
-  claude: "When your 5h quota runs out, auto-sends a request the moment it resets so a new window starts right away.",
-  codex: "Auto-starts the next 5h Codex window after reset by sending a tiny request. Consumes a small amount of quota.",
 };
 
 function kiroMethodLabel(conn) {
@@ -186,7 +177,7 @@ export default function ProviderLimits() {
   const [loading, setLoading] = useState({});
   const [errors, setErrors] = useState({});
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [autoPingConfigs, setAutoPingConfigs] = useState({ claude: {}, codex: {} });
+  const [autoPingConfigs, setAutoPingConfigs] = useState({});
   const [scheduleConnection, setScheduleConnection] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [hasHydratedAutoRefresh, setHasHydratedAutoRefresh] = useState(false);
@@ -588,10 +579,9 @@ export default function ProviderLimits() {
     fetch("/api/settings", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : {}))
       .then((s) => {
-        setAutoPingConfigs({
-          claude: s?.claudeAutoPing || {},
-          codex: s?.codexAutoPing || {},
-        });
+        setAutoPingConfigs(Object.fromEntries(
+          Object.entries(AUTO_PING_SETTINGS_KEYS).map(([provider, key]) => [provider, s?.[key] || {}])
+        ));
         setQuotaVisibility(s?.quotaVisibility || {});
       })
       .catch(() => {});
@@ -1161,7 +1151,7 @@ export default function ProviderLimits() {
                         </Tooltip>
                       </>
                     )}
-                    {AUTO_PING_SETTINGS_KEYS[conn.provider] && conn.authType === "oauth" && (() => {
+                    {supportsQuotaAutoPing(conn) && (() => {
                       const cfg = autoPingConfigs[conn.provider] || {};
                       const isReactive = cfg.connections?.[conn.id] === true;
                       const schedule = cfg.schedules?.[conn.id];

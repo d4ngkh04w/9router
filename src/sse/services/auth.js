@@ -423,6 +423,8 @@ function hasQuotaCapacity(quotas) {
 
 /** Whether a usage read proves the upstream limit behind this lock key is free again. */
 function isLockReleasedByUsage(provider, usage, lockKey) {
+  // Token Harbor's weekly allowances say nothing about per-model request limits.
+  if (provider === "tokenharbor") return false;
   if (provider === "codex") return usage.limitReached === false;
   if (provider === "claude") {
     const model = lockKey === MODEL_LOCK_ALL ? null : lockKey.slice(MODEL_LOCK_PREFIX.length);

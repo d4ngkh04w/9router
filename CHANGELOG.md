@@ -1,6 +1,7 @@
 # Unreleased
 
 ## Features
+- **Token Harbor**: show weekly Free and Pass usage percentages and reset times in Quota Tracker. Optional auto-ping runs on reset or on a schedule, uses only `:free` models and skips the ping if none is available.
 - **Proxy Pools**: add SOCKS5 and SOCKS5H URLs with optional authentication, connection tests, and Cursor HTTP/2 support. New SOCKS5 pools default to Strict Proxy.
 - **Proxy Pools**: import a public CA from a local PEM path for an individual HTTP proxy pool, including OpenCode Free and connection tests.
 - **OpenAI Codex**: discover models per active account, keep the CLI version and custom headers in sync across discovery and chat, and use live context limits, effort levels and Responses Lite settings.

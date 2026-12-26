@@ -28,6 +28,7 @@ export default {
     // would force one format (e.g. claude-adaptive) onto every model.
     baseUrl: "https://tokenharbor.ai/v1/chat/completions",
     validateUrl: "https://tokenharbor.ai/v1/models",
+    usage: { url: "https://tokenharbor.ai/api/cli/free-tier" },
     retry: {
       429: 2,
     },
@@ -46,4 +47,5 @@ export default {
   ],
   modelsFetcher: { url: "https://tokenharbor.ai/v1/models", type: "openai" },
   passthroughModels: true,
+  features: { usage: true, usageApikey: true },
 };

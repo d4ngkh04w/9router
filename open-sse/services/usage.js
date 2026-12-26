@@ -31,6 +31,7 @@ import { resolveQoderCredentials } from "./qoderModels.js";
 import { getGlmUsage } from "./usage/glm.js";
 import { getCommandCodeUsage } from "./usage/commandcode.js";
 import { getSyntheticUsage } from "./usage/synthetic.js";
+import { getTokenHarborUsage } from "./usage/tokenharbor.js";
 import { getGoogleAiPlanUsage } from "./usage/google-ai-plan.js";
 import { getDeepRelayUsage } from "./usage/deeprelay.js";
 import { getOpenDesignUsage } from "./usage/opendesign.js";
@@ -83,6 +84,7 @@ const USAGE_HANDLERS = {
   "xiaomi-mimo": (c) => getXiaomiMimoUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   commandcode: (c) => getCommandCodeUsage(c.apiKey, c.proxyOptions),
   synthetic: (c) => getSyntheticUsage(c.apiKey, c.proxyOptions),
+  tokenharbor: (c) => getTokenHarborUsage(c.apiKey, c.proxyOptions),
   ccode: (c) => getCCodeUsage(c.apiKey, c.proxyOptions),
   deeprelay: (c) => getDeepRelayUsage(c.apiKey, c.proxyOptions),
   // OpenDesign Go reads quota with the control-plane key from

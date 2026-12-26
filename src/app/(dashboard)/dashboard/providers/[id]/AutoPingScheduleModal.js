@@ -18,19 +18,20 @@ const MODE_OPTIONS = [
   { value: "schedule", label: "Schedule", icon: "schedule" },
 ];
 
-function toFormState(schedule, reactive) {
+function toFormState(schedule, reactive, freeOnly) {
   return {
     mode: schedule?.enabled === true ? "schedule" : reactive === true ? "reset" : "off",
     anchor: schedule?.anchor || PING_SCHEDULE_DEFAULTS.anchor,
     timezone: getLocalTimezone(),
     windowHours: String(schedule?.windowHours ?? PING_SCHEDULE_DEFAULTS.windowHours),
-    slotsPerDay: String(schedule?.slotsPerDay ?? PING_SCHEDULE_DEFAULTS.slotsPerDay),
+    slotsPerDay: String(schedule?.slotsPerDay ?? (freeOnly ? 1 : PING_SCHEDULE_DEFAULTS.slotsPerDay)),
   };
 }
 
 export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connection, reactive = false, schedule = null }) {
   // Mounted only while the modal is open, so the initial state is always fresh.
-  const [form, setForm] = useState(() => toFormState(schedule, reactive));
+  const freeOnly = connection?.provider === "tokenharbor";
+  const [form, setForm] = useState(() => toFormState(schedule, reactive, freeOnly));
 
   const windowHours = Number(form.windowHours);
   const slotsPerDay = Number(form.slotsPerDay);
@@ -88,7 +89,9 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
     >
       <div className="flex flex-col gap-4">
         <p className="text-sm text-text-muted">
-          Configure automated quota pings{connection?.name ? ` for ${connection.name}` : ""} — pick one mode.
+          {freeOnly
+            ? "Free allowance only. Each ping sends 'hi' to a :free model. If none is available, the ping is skipped."
+            : `Configure automated quota pings${connection?.name ? ` for ${connection.name}` : ""} — pick one mode.`}
         </p>
 
         <div className="grid grid-cols-3 gap-1 rounded-[10px] bg-surface-2 p-1">
@@ -117,14 +120,18 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
 
         {form.mode === "reset" && (
           <p className="text-xs text-text-muted">
-            Pings right after the 5h quota window resets, so a new window starts immediately.
+            {freeOnly
+              ? "Starts the 7-day free window if inactive and pings again after it resets."
+              : "Pings right after the 5h quota window resets, so a new window starts immediately."}
           </p>
         )}
 
         {form.mode === "schedule" && (
           <div className="flex flex-col gap-4">
             <p className="text-xs text-text-muted">
-              Pings at fixed local times so the 5h windows align with your workday.
+              {freeOnly
+                ? "Pings at the selected local times. Each ping uses a small amount of free allowance."
+                : "Pings at fixed local times so the 5h windows align with your workday."}
             </p>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -137,7 +144,7 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
                 inputClassName="ring-1 ring-black/10 dark:ring-white/15"
               />
               <Input
-                label="Window (hours)"
+                label={freeOnly ? "Interval (hours)" : "Window (hours)"}
                 type="number"
                 min="0.5"
                 max="24"
@@ -167,9 +174,9 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
                   Daily slots ({form.timezone})
                 </p>
                 <p className="mt-1 text-sm font-medium text-text-main">{previewSlots.join("  →  ")}</p>
-                <p className="mt-1 text-xs text-text-muted">
+                {!freeOnly && <p className="mt-1 text-xs text-text-muted">
                   Covers {previewSlots[0]} – {coverageEnd}, then pauses until {previewSlots[0]} next day.
-                </p>
+                </p>}
               </div>
             )}
           </div>

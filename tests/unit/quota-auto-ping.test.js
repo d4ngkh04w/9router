@@ -16,43 +16,14 @@ vi.mock("@/app/api/usage/[connectionId]/route.js", () => ({
   refreshAndUpdateCredentials: vi.fn(),
 }));
 
-vi.mock("@/shared/constants/config", () => ({
-  QUOTA_AUTOPING_CONFIG: {
-    tickIntervalMs: 60000,
-    pingLeadMs: 5000,
-    refreshAheadMs: 300000,
-    failureCooldownMs: 900000,
-    providers: {
-      claude: {
-        settingsKey: "claudeAutoPing",
-        quotaKey: "session (5h)",
-        pingModel: "claude-haiku-4-5-20251001",
-        pingText: "hi",
-        pingMaxTokens: 1,
-      },
-      codex: {
-        settingsKey: "codexAutoPing",
-        quotaKey: "session",
-        pingWhenResetAtSlides: true,
-        resetAtDriftMs: 30000,
-        minPingIntervalMs: 600000,
-        skipWhenBlockingQuotaExhausted: true,
-        pingModel: "gpt-5.6-terra",
-        pingText: "hi",
-        pingInstructions: "Reply with OK.",
-        pingReasoningEffort: "none",
-      },
-    },
-  },
-}));
-
 vi.mock("open-sse/providers/shared.js", () => ({
   CLAUDE_CLI_SPOOF_HEADERS: { "anthropic-version": "2023-06-01" },
 }));
 
-vi.mock("open-sse/services/usage/shared.js", () => ({
-  U: () => ({ baseUrl: "https://chatgpt.com/backend-api/codex/responses" }),
-}));
+vi.mock("open-sse/providers/index.js", async () => {
+  const { default: tokenharbor } = await import("open-sse/providers/registry/tokenharbor.js");
+  return { PROVIDERS: { tokenharbor: tokenharbor.transport } };
+});
 
 vi.mock("open-sse/utils/proxyFetch.js", () => ({
   proxyAwareFetch: vi.fn(),
@@ -108,6 +79,126 @@ describe("quota auto-ping", () => {
     });
     state = { running: false, resetCache: {}, failureCache: {} };
     vi.setSystemTime(new Date("2026-01-01T12:00:00.000Z"));
+  });
+
+  describe("Token Harbor free allowance", () => {
+    const schedule = { enabled: true, anchor: "12:00", timezone: "UTC", slotsPerDay: 1 };
+    const reset = "2026-01-01T12:00:00.000Z";
+    const next = "2026-01-08T12:00:00.000Z";
+    let connection;
+    let allowance;
+    let lookup;
+
+    beforeEach(async () => {
+      connection = { id: "th1", provider: "tokenharbor", authType: "apikey", apiKey: " test-key " };
+      allowance = {
+        models_enabled: true, models: ["paid", "small:free", "other:free"], used_pct: 0,
+        activated: true, exhausted: false, reset_at: reset, on_plan: true, plan_used_pct: 100,
+      };
+      ({ proxyAwareFetch: lookup } = await import("open-sse/utils/proxyFetch.js"));
+      lookup.mockImplementation(async () => new Response(JSON.stringify(allowance)));
+      deps.getSettings.mockResolvedValue({ tokenharborAutoPing: { connections: { th1: true } } });
+      deps.getProviderConnections.mockResolvedValue([connection]);
+      deps.updateProviderConnection.mockImplementation(async (_, patch) => Object.assign(connection, patch));
+      deps.proxyAwareFetch.mockImplementation(async () => new Response('{"choices":[{}]}'));
+    });
+
+    it("waits for the weekly reset and pings a live :free model once, regardless of Pass usage", async () => {
+      vi.setSystemTime(new Date("2026-01-01T11:59:59Z"));
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+      vi.setSystemTime(new Date("2026-01-01T12:00:30Z"));
+      allowance.reset_at = next;
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.refreshAndUpdateCredentials).not.toHaveBeenCalled();
+      expect(deps.getExecutor).not.toHaveBeenCalled();
+      expect(lookup.mock.calls[0][1].headers.Authorization).toBe("Bearer test-key");
+      const [url, opts, proxy] = deps.proxyAwareFetch.mock.calls[0];
+      expect(url).toBe("https://tokenharbor.ai/v1/chat/completions");
+      expect(proxy).toEqual(lookup.mock.calls[0][2]);
+      expect(opts).toMatchObject({ method: "POST", redirect: "error", headers: { Authorization: "Bearer test-key" } });
+      expect(JSON.parse(opts.body)).toEqual({ model: "small:free", max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
+      expect(connection.lastPingedResetKey).toBe(reset);
+      vi.setSystemTime(new Date("2026-01-01T12:15:00Z"));
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("remembers the reset even if the free window is exhausted", async () => {
+      vi.setSystemTime(new Date("2026-01-01T11:57:00Z"));
+      Object.assign(allowance, { exhausted: true, used_pct: 100, models: [] });
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+      vi.setSystemTime(new Date("2026-01-01T12:00:30Z"));
+      Object.assign(allowance, { exhausted: false, used_pct: 0, models: ["new:free"], reset_at: next });
+      await runQuotaAutoPingTick(deps, state);
+      expect(connection.lastPingedResetKey).toBe(reset);
+    });
+
+    it("ignores a scheduled ping from the previous week when the window becomes inactive", async () => {
+      connection.lastPingAt = "2025-12-31T12:00:00.000Z";
+      state.resetCache["tokenharbor:th1"] = reset;
+      allowance.activated = false;
+      allowance.reset_at = null;
+      await runQuotaAutoPingTick(deps, state);
+      vi.setSystemTime(new Date("2026-01-01T12:15:00Z"));
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips disabled accounts, opt-outs, and OAuth connections", async () => {
+      deps.getProviderConnections.mockResolvedValue([
+        { ...connection, isActive: false }, { ...connection, id: "opted-out" }, { ...connection, authType: "oauth" },
+      ]);
+      await runQuotaAutoPingTick(deps, state);
+      expect(lookup).not.toHaveBeenCalled();
+      expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+    });
+
+    it("starts an explicitly inactive free window once", async () => {
+      allowance.activated = false;
+      allowance.reset_at = null;
+      await runQuotaAutoPingTick(deps, state);
+      vi.setSystemTime(new Date("2026-01-01T12:15:00Z"));
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("supports scheduled API key pings without consuming the next reset", async () => {
+      connection.authType = "api_key";
+      allowance.reset_at = next;
+      deps.getSettings.mockResolvedValue({ tokenharborAutoPing: { schedules: { th1: schedule } } });
+      await runQuotaAutoPingTick(deps, state);
+      vi.setSystemTime(new Date("2026-01-01T12:15:00Z"));
+      await runQuotaAutoPingTick(deps, state);
+      expect(connection.lastPingedSlotKey).toBe("2026-01-01#0");
+      expect(connection.lastPingedResetKey).toBeUndefined();
+      expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { models: ["paid", "not:free:paid", "paid,other:free"] }, { models: [] }, { models: null },
+      { exhausted: true }, { used_pct: 100 }, { used_pct: null }, { free_unavailable: true },
+      { models_enabled: false }, { models_enabled: undefined }, { exhausted: undefined },
+    ])("never substitutes Pass or paid routes on a scheduled slot: %j", async (change) => {
+      Object.assign(allowance, { plan_used_pct: 0 }, change);
+      deps.getSettings.mockResolvedValue({ tokenharborAutoPing: { schedules: { th1: schedule } } });
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+      expect(deps.getExecutor).not.toHaveBeenCalled();
+      expect(deps.updateProviderConnection).not.toHaveBeenCalled();
+    });
+
+    it("skips a failed lookup and cools down a rejected ping without trying other routes", async () => {
+      lookup.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+      deps.proxyAwareFetch.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      await runQuotaAutoPingTick(deps, state);
+      await runQuotaAutoPingTick(deps, state);
+      expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+      expect(deps.updateProviderConnection).not.toHaveBeenCalled();
+    });
   });
 
   it("does not ping Codex when setting is absent", async () => {
